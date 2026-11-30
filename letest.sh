@@ -3624,6 +3624,32 @@ intermediate
 }
 
 
+le_test_pem_certs_only() {
+  lehome="$DEFAULT_HOME"
+
+  _pco_leaf="$BEGIN_CERT
+MIIBleaf
+$END_CERT"
+  _pco_ca="$BEGIN_CERT
+MIIBca
+$END_CERT"
+  _pco_expected="$_pco_leaf
+$_pco_ca"
+
+  #store the certificates back to back, including for CRLF responses
+  _assertText "$_pco_expected" "$(printf "%s\n\n%s\n" "$_pco_leaf" "$_pco_ca" | "$lehome/$PROJECT_ENTRY" _pem_certs_only)"  ||  return
+  _assertText "$_pco_expected" "$(printf "%s\r\n" "$BEGIN_CERT" "MIIBleaf" "$END_CERT" "" "$BEGIN_CERT" "MIIBca" "$END_CERT" | "$lehome/$PROJECT_ENTRY" _pem_certs_only)"  ||  return
+
+  #discard text outside the blocks and discard malformed or incomplete blocks
+  _assertText "$_pco_expected" "$(printf "%s\n" "preamble" "$_pco_leaf" "extra text" "$_pco_ca" "'\$(touch x)'" | "$lehome/$PROJECT_ENTRY" _pem_certs_only)"  ||  return
+  _assertText "$_pco_ca" "$(printf "%s\n" "$BEGIN_CERT" "MIIBleaf" "MII'Bbad" "$END_CERT" "$_pco_ca" | "$lehome/$PROJECT_ENTRY" _pem_certs_only)"  ||  return
+  _assertText "$_pco_ca" "$(printf "%s\n" "$BEGIN_CERT" "MIIBleaf" "" "$END_CERT" "$BEGIN_CERT" "$END_CERT" "$_pco_ca" | "$lehome/$PROJECT_ENTRY" _pem_certs_only)"  ||  return
+  _assertText "$_pco_leaf" "$(printf "%s\n" "$_pco_leaf" "$BEGIN_CERT" "MIIBca" | "$lehome/$PROJECT_ENTRY" _pem_certs_only)"  ||  return
+  _assertText "$_pco_leaf" "$(printf "%s" "$_pco_leaf" | "$lehome/$PROJECT_ENTRY" _pem_certs_only)"  ||  return
+  _assertText "" "$(printf "" | "$lehome/$PROJECT_ENTRY" _pem_certs_only)"  ||  return
+}
+
+
 le_test_filter_cron_bin() {
   lehome="$DEFAULT_HOME"
 
