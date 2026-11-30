@@ -2350,6 +2350,9 @@ $($_pks_cmd --to-pkcs8 --password test8 2>&1)"
     rm -f "$_pks_p/$_pks_f"
   done
   rm -f "$_pks_dir/req.conf"
+  #account.conf appears when the environment holds a setting acme.sh saves,
+  #e.g. ACME_USE_WGET=1 in the wget CI jobs
+  rm -f "$_pks_dir/account.conf"
   rmdir "$_pks_p" "$_pks_dir"
 }
 
