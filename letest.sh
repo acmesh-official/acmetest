@@ -1334,6 +1334,17 @@ le_test_standandalone_deactivate_v2() {
     return 1
   fi
 
+  #step-ca cannot deactivate an authorization: it routes POSTs to the authz
+  #url through isPostAsGet and answers {"status":"deactivated"} with
+  #"expected POST-as-GET" (smallstep/certificates acme/api/handler.go).
+  case "$(echo "$TEST_ACME_Server" | tr '[A-Z]' '[a-z]')" in
+  https://localhost:9000/acme/acme/directory)
+    _info "Skipped: $TEST_ACME_Server does not support authorization deactivation"
+    __CASE_SKIPPED="1"
+    return 0
+    ;;
+  esac
+
   rm -rf "$lehome/$TestingDomain"
   rm -rf "$lehome/$TestingDomain$ECC_SUFFIX"
 
@@ -1361,6 +1372,26 @@ le_test_standandalone_deactivate_v2() {
   sleep 5
   _assertcmd "$lehome/$PROJECT_ENTRY --deactivate -d $TestingDomain" ||  return
   
+  #Nothing is valid any more, so this new order gets a pending authorization,
+  #and --deactivate must deactivate that one too. It used to POST to an empty
+  #url for 6 minutes, report success and leave the authorization pending; the
+  #next order then reused it and ZeroSSL answered its polls with
+  #"Retry-After: 86400".
+  sleep 5
+  _assertcmd "$lehome/$PROJECT_ENTRY --deactivate -d $TestingDomain --debug 2" ||  return
+  #the CA's answer to the last request, the deactivation POST; not the
+  #'{"status":"deactivated"}' payload line and not an earlier response
+  if grep "response='" cmd.log | sed -n '$p' | grep "\"status\": *\"deactivated\"" >/dev/null; then
+    printf "%s" "pending authorization deactivated."
+    __ok ""
+  else
+    __fail "the CA did not report the pending authorization as deactivated"
+    cat cmd.log >&2
+    return 1
+  fi
+
+  _assertcmd "$lehome/$PROJECT_ENTRY --server \"$TEST_ACME_Server\" --issue -d $TestingDomain --standalone --force" ||  return
+
 
 
 }
@@ -2704,6 +2735,152 @@ le_test_revoked_response() {
     _rr_verdict=revoked
   fi
   _assertText "notrevoked word" "$_rr_verdict word"  ||  return
+}
+
+#code body: prints yes if _is_deactivated_response accepts the answer
+_idr_verdict() {
+  if $lehome/$PROJECT_ENTRY _is_deactivated_response "$1" "$2" >/dev/null 2>&1; then
+    echo yes
+  else
+    echo no
+  fi
+}
+
+#Which answers to {"status":"deactivated"} posted to an authorization mean it
+#is deactivated: a 2xx code and the status member, whether the CA prints its
+#JSON on one line (ZeroSSL) or spread over lines (Boulder).
+#_send_signed_request returns 0 on an HTTP error too, so an error answer must
+#not count, and neither may a body that only mentions the word.
+le_test_is_deactivated_response() {
+  lehome="$DEFAULT_HOME"
+
+  _idr_one='{"identifier":{"type":"dns","value":"example.com"},"status":"deactivated","expires":"2027-01-01T01:37:34Z","challenges":[]}'
+  _assertText "yes one-line" "$(_idr_verdict 200 "$_idr_one") one-line"  ||  return
+
+  _idr_lines="$(printf '%s\n' '{' '  "identifier": {' '    "type": "dns",' '    "value": "example.com"' '  },' '  "status": "deactivated",' '  "challenges": []' '}')"
+  _assertText "yes lines" "$(_idr_verdict 200 "$_idr_lines") lines"  ||  return
+
+  _idr_pending='{"identifier":{"type":"dns","value":"example.com"},"status":"pending","challenges":[{"type":"http-01","status":"pending"}]}'
+  _assertText "no pending" "$(_idr_verdict 200 "$_idr_pending") pending"  ||  return
+
+  #step-ca: it takes no payload on the authorization url
+  _idr_stepca='{"type":"urn:ietf:params:acme:error:malformed","status":400,"detail":"expected POST-as-GET"}'
+  _assertText "no stepca" "$(_idr_verdict 400 "$_idr_stepca") stepca"  ||  return
+
+  #the body alone does not decide it: an error code is an error
+  _assertText "no code" "$(_idr_verdict 403 "$_idr_one") code"  ||  return
+
+  _idr_word='{"type":"urn:ietf:params:acme:error:unauthorized","status":403,"detail":"cannot be deactivated","requestedStatus":"deactivated"}'
+  _assertText "no word" "$(_idr_verdict 200 "$_idr_word") word"  ||  return
+
+  _assertText "no empty" "$(_idr_verdict 200 "") empty"  ||  return
+
+  _assertText "no 300" "$(_idr_verdict 300 "$_idr_one") 300"  ||  return
+}
+
+#scenario: runs _deactivate example.com against a stub _send_signed_request
+#and prints "rc|requests|posted". The stub answers the new order, then the
+#authorization read, then the deactivation POST, the way the scenario says,
+#and answers any request it did not expect with an error; posted is the
+#number of {"status":"deactivated"} POSTs to the authorization url.
+_dza_run() {
+  (
+    _dza_scenario="$1"
+    #sourcing runs main "$@": give it a no-op, not the scenario name
+    set -- :
+    . "$lehome/$PROJECT_ENTRY" >/dev/null 2>&1
+    _dza_n=0
+    _dza_posted=0
+    Le_API=""
+    ACME_NEW_ORDER="https://ca.invalid/new-order"
+    _dza_valid=""
+    if [ "$_dza_scenario" = "valid_ok" ] || [ "$_dza_scenario" = "valid_refused" ] || [ "$_dza_scenario" = "valid_transport" ] || [ "$_dza_scenario" = "two_valid" ]; then
+      _dza_valid="1"
+    fi
+    _initpath() {
+      DOMAIN_CONF="/dev/null"
+    }
+    _send_signed_request() {
+      _dza_n=$((_dza_n + 1))
+      code=599
+      response='{"type":"urn:ietf:params:acme:error:malformed","status":400,"detail":"unexpected request"}'
+      if [ "$_dza_n" = "1" ]; then
+        if [ "$1" != "https://ca.invalid/new-order" ] || [ "$2" != '{"identifiers": [{"type":"dns","value":"example.com"}]}' ]; then
+          return 0
+        fi
+        code=201
+        response='{"status":"pending","authorizations":["https://ca.invalid/authz/1"]}'
+        if [ "$_dza_scenario" = "unsafeurl" ]; then
+          response='{"status":"pending","authorizations":["--version"]}'
+        fi
+        return 0
+      fi
+      if [ "$_dza_n" = "2" ]; then
+        if [ "$1" != "https://ca.invalid/authz/1" ] || [ "$2" ]; then
+          return 0
+        fi
+        code=200
+        response='{"identifier":{"type":"dns","value":"example.com"},"status":"pending","challenges":[{"type":"http-01","url":"https://ca.invalid/chall/1","status":"pending","token":"t"}]}'
+        if [ "$_dza_valid" ]; then
+          response='{"identifier":{"type":"dns","value":"example.com"},"status":"valid","challenges":[{"type":"http-01","url":"https://ca.invalid/chall/1","status":"valid","token":"t"}]}'
+        fi
+        if [ "$_dza_scenario" = "two_valid" ]; then
+          response='{"identifier":{"type":"dns","value":"example.com"},"status":"valid","challenges":[{"type":"http-01","url":"https://ca.invalid/chall/1","status":"valid","token":"t"},{"type":"dns-01","url":"https://ca.invalid/chall/2","status":"valid","token":"t"}]}'
+        fi
+        if [ "$_dza_scenario" = "readerror" ]; then
+          code=503
+          response='{"type":"urn:ietf:params:acme:error:serverInternal","status":503,"detail":"down"}'
+        fi
+        return 0
+      fi
+      if [ "$1" != "https://ca.invalid/authz/1" ] || [ "$2" != '{"status":"deactivated"}' ]; then
+        return 0
+      fi
+      _dza_posted=$((_dza_posted + 1))
+      if [ "$_dza_scenario" = "pending_transport" ] || [ "$_dza_scenario" = "valid_transport" ]; then
+        return 1
+      fi
+      if [ "$_dza_scenario" = "pending_refused" ] || [ "$_dza_scenario" = "valid_refused" ]; then
+        code=400
+        response='{"type":"urn:ietf:params:acme:error:malformed","status":400,"detail":"expected POST-as-GET"}'
+        return 0
+      fi
+      #a second POST to the same authorization: it is deactivated already
+      if [ "$_dza_posted" -gt 1 ]; then
+        code=400
+        response='{"type":"urn:ietf:params:acme:error:malformed","status":400,"detail":"already deactivated"}'
+        return 0
+      fi
+      code=200
+      response='{"identifier":{"type":"dns","value":"example.com"},"status":"deactivated","challenges":[]}'
+      return 0
+    }
+    _deactivate example.com >/dev/null 2>&1
+    echo "$?|$_dza_n|$_dza_posted"
+  )
+}
+
+#--deactivate on a new order. A pending authorization (the CA did not reuse a
+#valid one) is deactivated as it is: it used to "trigger validation" on an
+#empty url for 6 minutes, report success and stay pending, and ZeroSSL then
+#answered the next order's polls on it with "Retry-After: 86400". A refusal,
+#a lost request, a failed authorization read or an authorization url that is
+#not http(s) is a failure, never "Successfully deactivated!".
+le_test_deactivate_authz() {
+  lehome="$DEFAULT_HOME"
+
+  _assertText "0|3|1" "$(_dza_run pending_ok)"  ||  return
+  _assertText "1|3|1" "$(_dza_run pending_refused)"  ||  return
+  _assertText "1|3|1" "$(_dza_run pending_transport)"  ||  return
+  _assertText "0|3|1" "$(_dza_run valid_ok)"  ||  return
+  _assertText "1|3|1" "$(_dza_run valid_refused)"  ||  return
+  _assertText "1|3|1" "$(_dza_run valid_transport)"  ||  return
+  #the POST deactivates the authorization, not a challenge: send it once
+  _assertText "0|3|1" "$(_dza_run two_valid)"  ||  return
+  #an error answer to the read is not a pending authorization: no POST
+  _assertText "1|2|0" "$(_dza_run readerror)"  ||  return
+  #the url goes to curl/wget as an argument: never one that is an option
+  _assertText "1|1|0" "$(_dza_run unsafeurl)"  ||  return
 }
 
 #Which finalize answers mean "wait", not "give up". Every authorization is
