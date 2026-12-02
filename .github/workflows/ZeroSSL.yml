@@ -57,6 +57,6 @@ jobs:
       # Name the variables: sudo-rs (ubuntu-26.04) ignores a bare --preserve-env
       run: |
           sudo apt-get update && sudo apt-get install -y curl socat && \
-          cd ../acmetest && sudo --preserve-env=TEST_ACME_Server,CA_ECDSA,CA,CA_EMAIL,TEST_PREFERRED_CHAIN,QUICK_TEST,TestingDomain,CASE ./letest.sh
+          cd ../acmetest && sudo --preserve-env=TEST_ACME_Server,CA_ECDSA,CA,CA_EMAIL,TEST_PREFERRED_CHAIN,QUICK_TEST,TestingDomain,CASE,CI,GITHUB_REF ./letest.sh
 
 
