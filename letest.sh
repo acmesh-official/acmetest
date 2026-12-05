@@ -909,8 +909,7 @@ le_test_install_packaged() {
   #the cron job and the alias point to the current script instead of a copy;
   #the script path may be quoted: "/path/acme.sh" --cron
   _c_entry="$(crontab -l | grep "$PROJECT_ENTRY\"* --cron")"
-  _assertcmd "_contains '$_c_entry' '/acme.sh/$PROJECT_ENTRY'" || return
-  _assertcmd "_contains '$_c_entry' ' --cron --home \"$lehome\"'" || return
+  _assertcmd "_contains '$_c_entry' '/acme.sh/$PROJECT_ENTRY\"* --cron --home \"$lehome\"'" || return
   _assertcmd "grep 'alias $PROJECT_ENTRY' '$lehome/$PROJECT_ENTRY.env' | grep '/acme.sh/$PROJECT_ENTRY' > /dev/null" || return
 
   #--upgrade must refuse and point to the package manager
