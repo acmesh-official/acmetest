@@ -2552,6 +2552,172 @@ le_test_standandalone_ECDSA_256_pkcs8() {
 
 
 
+#pid
+#Reap a child of this shell, ending it with SIGHUP first if it still runs,
+#and set _ss_sig to the number of the signal that ended it, or "exit:N".
+#A zombie ignores the SIGHUP and keeps the status it died with.
+_ss_reap() {
+  if kill -0 "$1" 2>/dev/null; then
+    kill -s HUP "$1" 2>/dev/null
+  fi
+  wait "$1" 2>/dev/null
+  _ss_st="$?"
+  #128+N in most shells, 256+N in ksh93
+  if [ "$_ss_st" -gt 256 ]; then
+    _ss_sig="$((_ss_st - 256))"
+  elif [ "$_ss_st" -gt 128 ]; then
+    _ss_sig="$((_ss_st - 128))"
+  else
+    _ss_sig="exit:$_ss_st"
+  fi
+}
+
+le_test_stopserver() {
+  # _stopserver must also end a standalone server that ignores SIGTERM:
+  # socat on HardenedBSD can start with SIGTERM blocked, then keeps port 80
+  # and the next --issue fails with "port 80 is already used".
+  # The signal that ended a server tells who did it: 15 = the SIGTERM of
+  # _stopserver, 9 = its SIGKILL, 1 = the SIGHUP of _ss_reap (left running).
+
+  # a server that exits on SIGTERM
+  sleep 60 &
+  _ss_plain="$!"
+  $lehome/$PROJECT_ENTRY _stopserver "$_ss_plain"
+  _ss_rc="$?"
+  _ss_reap "$_ss_plain"
+  _assertText "0" "$_ss_rc" || return
+  _assertText "15" "$_ss_sig" || return
+
+  # a server that ignores SIGTERM, plus a second (v6) one that does not
+  sh -c 'trap "" TERM; exec sleep 60' &
+  _ss_stubborn="$!"
+  sleep 60 &
+  _ss_normal="$!"
+  sleep 1
+  # the stubborn one must really ignore SIGTERM, or this tests nothing
+  kill "$_ss_stubborn" 2>/dev/null
+  sleep 1
+  _ss_ignored=no
+  if kill -0 "$_ss_stubborn" 2>/dev/null; then
+    _ss_ignored=yes
+  else
+    _ss_reap "$_ss_stubborn"
+    _ss_reap "$_ss_normal"
+  fi
+  _assertText "yes" "$_ss_ignored" || return
+  _serverproc_v6="$_ss_normal" $lehome/$PROJECT_ENTRY _stopserver "$_ss_stubborn"
+  _ss_rc="$?"
+  _ss_reap "$_ss_stubborn"
+  _ss_stubborn_sig="$_ss_sig"
+  _ss_reap "$_ss_normal"
+  _ss_normal_sig="$_ss_sig"
+  _assertText "0" "$_ss_rc" || return
+  _assertText "9" "$_ss_stubborn_sig" || return
+  _assertText "15" "$_ss_normal_sig" || return
+
+  # only a v6 server, no first pid
+  sleep 60 &
+  _ss_v6only="$!"
+  _serverproc_v6="$_ss_v6only" $lehome/$PROJECT_ENTRY _stopserver ""
+  _ss_rc="$?"
+  _ss_reap "$_ss_v6only"
+  _assertText "0" "$_ss_rc" || return
+  _assertText "15" "$_ss_sig" || return
+
+  # a server that is already gone; the socat error file is removed
+  sh -c 'exit 0' &
+  _ss_dead="$!"
+  wait "$_ss_dead"
+  _ss_errfile="$(pwd)/stopserver.socat.err"
+  echo "socat err" >"$_ss_errfile"
+  _SOCAT_ERR="$_ss_errfile" $lehome/$PROJECT_ENTRY _stopserver "$_ss_dead"
+  _ss_rc="$?"
+  _ss_errleft=no
+  if [ -e "$_ss_errfile" ]; then
+    _ss_errleft=yes
+    rm -f "$_ss_errfile"
+  fi
+  _assertText "0" "$_ss_rc" || return
+  _assertText "no" "$_ss_errleft" || return
+
+  # no pid at all must be a quick no-op
+  _assertcmd "$lehome/$PROJECT_ENTRY _stopserver ''" || return
+}
+
+le_test_killserverprocs() {
+  # The exact signal sequence of _stopserver/_killserverprocs, with kill and
+  # sleep mocked: no real process gets a signal and no time passes.
+  eval "$(sed -n '/^_math() {$/,/^}$/p;/^_stopserver() {$/,/^}$/p;/^_killserverprocs() {$/,/^}$/p' "$lehome/$PROJECT_ENTRY")"
+  _debug() {
+    :
+  }
+  _err() {
+    _kt_trace="${_kt_trace}err $*|"
+  }
+  sleep() {
+    _kt_trace="${_kt_trace}sleep $*|"
+  }
+  # kill -0 is true for the pids in _kt_live; SIGTERM leaves the pids in
+  # _kt_term_survivors alive, SIGKILL those in _kt_kill_survivors
+  kill() {
+    _kt_trace="${_kt_trace}kill $*|"
+    if [ "$1" = "-0" ]; then
+      for _kt_p in $_kt_live; do
+        if [ "$_kt_p" = "$2" ]; then
+          return 0
+        fi
+      done
+      return 1
+    fi
+    if [ "$1" = "-9" ]; then
+      _kt_live="$_kt_kill_survivors"
+    else
+      _kt_live="$_kt_term_survivors"
+    fi
+    return 0
+  }
+
+  # pids that are not positive decimal numbers are never signaled:
+  # "kill 0" / "kill -1" would hit the whole process group / every process
+  _kt_trace=""
+  _kt_live="0 00 -1 abc 12x"
+  _kt_term_survivors="$_kt_live"
+  _kt_kill_survivors="$_kt_live"
+  _killserverprocs 0 00 -1 abc 12x ""
+  _assertText "0" "$?" || return
+  _assertText "" "$_kt_trace" || return
+
+  # both exit on SIGTERM: one probe each, no sleep, no SIGKILL
+  _kt_trace=""
+  _kt_live="41001 41002"
+  _kt_term_survivors=""
+  _kt_kill_survivors=""
+  _serverproc_v6="41002"
+  _stopserver 41001
+  _assertText "0" "$?" || return
+  _assertText "" "$_serverproc_v6" || return
+  _assertText "kill 41001 41002|kill -0 41001|kill -0 41002|" "$_kt_trace" || return
+
+  # 41001 ignores SIGTERM: SIGKILL after 5 one-second waits, to it only
+  _kt_trace=""
+  _kt_live="41001 41002"
+  _kt_term_survivors="41001"
+  _kt_kill_survivors=""
+  _killserverprocs 41001 41002
+  _assertText "0" "$?" || return
+  _assertText "kill 41001 41002|kill -0 41001|kill -0 41002|sleep 1|kill -0 41001|sleep 1|kill -0 41001|sleep 1|kill -0 41001|sleep 1|kill -0 41001|sleep 1|kill -0 41001|kill -9 41001|sleep 1|kill -0 41001|" "$_kt_trace" || return
+
+  # still there 3s after SIGKILL: report it, and _stopserver returns 1
+  _kt_trace=""
+  _kt_live="41001"
+  _kt_term_survivors="41001"
+  _kt_kill_survivors="41001"
+  _serverproc_v6=""
+  _stopserver 41001
+  _assertText "1" "$?" || return
+  _assertText "kill 41001|kill -0 41001|sleep 1|kill -0 41001|sleep 1|kill -0 41001|sleep 1|kill -0 41001|sleep 1|kill -0 41001|sleep 1|kill -0 41001|kill -9 41001|sleep 1|kill -0 41001|sleep 1|kill -0 41001|sleep 1|kill -0 41001|err Can not stop the server process: 41001|" "$_kt_trace" || return
+}
+
 le_test_shell() {
 
   _assertText "1648800633" "$($lehome/$PROJECT_ENTRY _date2time "2022-04-01T08:10:33Z")"  ||  return
