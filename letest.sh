@@ -1384,7 +1384,7 @@ le_test_standandalone_listen_v4_v6_v2() {
 
   #both options must survive in the domain conf, they used to be mutually
   #exclusive, so the renewal silently fell back to a single family.
-  #The default key type is ec-256, so the cert dir carries the _ecc suffix.
+  #The default key type is ECC, so the cert dir carries the _ecc suffix.
   _lb_conf="$(cat $lehome/${TestingDomain}*/$TestingDomain.conf 2>/dev/null)"
   _lb_conf_v4=missing
   case "$_lb_conf" in
@@ -1637,10 +1637,11 @@ le_test_standandalone_ECDSA_256_renew() {
 
   rm -rf "$lehome/$TestingDomain$ECC_SUFFIX"
  
-  _assertcmd "$lehome/$PROJECT_ENTRY  --server \"$TEST_ACME_Server\"  --issue -d $TestingDomain --standalone -k ec-256" ||  return
+  #ec-256 is no longer recommended, acme.sh refuses it without --force
+  _assertcmd "$lehome/$PROJECT_ENTRY  --server \"$TEST_ACME_Server\"  --issue -d $TestingDomain --standalone -k ec-256 --force" ||  return
   _assertcert "$lehome/$TestingDomain$ECC_SUFFIX/$TestingDomain.cer" "$TestingDomain" "$CA_ECDSA" || return
   _assertcert "$lehome/$TestingDomain$ECC_SUFFIX/ca.cer" "$CA_ECDSA" || return
-  
+
   if [ -z "$NO_REVOKE" ]; then
     sleep 5
     _assertcmd "$lehome/$PROJECT_ENTRY --revoke -d $TestingDomain --ecc" ||  return
@@ -1650,11 +1651,178 @@ le_test_standandalone_ECDSA_256_renew() {
 
   sleep 5
   _assertcmd "$lehome/$PROJECT_ENTRY --renew --server \"$TEST_ACME_Server\" -d $TestingDomain --force --ecc" ||  return
+  #issued with --keylength ec-256 --force, so the renewal keeps ec-256
+  _assertText "prime256v1" "$($lehome/$PROJECT_ENTRY _readKeyLengthFromCSR "$lehome/$TestingDomain$ECC_SUFFIX/$TestingDomain.csr")" || return
+  if grep "_keylength_replacement" "acme.sh/$PROJECT_ENTRY" >/dev/null 2>&1 ; then
+    _assertText "1" "$(DOMAIN_CONF="$lehome/$TestingDomain$ECC_SUFFIX/$TestingDomain.conf" $lehome/$PROJECT_ENTRY _readdomainconf Le_KeepKeylength)" || return
+  fi
 
+}
 
-  
-  
+#conf csr keep keylength csr_curve
+#Asserts Le_KeepKeylength and Le_Keylength in the domain conf and the curve
+#of the CSR, which acme.sh makes from the domain key.
+_assertkeylengthstate() {
+  _assertText "$3" "$(DOMAIN_CONF="$1" $lehome/$PROJECT_ENTRY _readdomainconf Le_KeepKeylength)" || return
+  _assertText "$4" "$(DOMAIN_CONF="$1" $lehome/$PROJECT_ENTRY _readdomainconf Le_Keylength)" || return
+  _assertText "$5" "$($lehome/$PROJECT_ENTRY _readKeyLengthFromCSR "$2")" || return
+}
 
+#key cert curve
+#Asserts the curve of an EC domain key and that the cert is for that key.
+_assertkeymatchcert() {
+  _akc_curve="other"
+  case "$(openssl ec -in "$1" -noout -text 2>/dev/null)" in
+  *"$3"*) _akc_curve="$3" ;;
+  esac
+  _assertText "$3" "$_akc_curve" || return
+  _akc_match="differ"
+  if [ "$(openssl x509 -in "$2" -noout -pubkey 2>/dev/null)" = "$(openssl ec -in "$1" -pubout 2>/dev/null)" ]; then
+    _akc_match="match"
+  fi
+  _assertText "match" "$_akc_match" || return
+}
+
+#file1 file2
+#Prints same or changed, without printing a key.
+_kl_same() {
+  if [ "$(cat "$1" 2>/dev/null)" = "$(cat "$2" 2>/dev/null)" ]; then
+    echo "same"
+  else
+    echo "changed"
+  fi
+}
+
+#ec-256 is no longer recommended. --keylength ec-256 --force sets
+#Le_KeepKeylength, an issue with another key length clears it, and a renewal
+#moves an ec-256 cert without the flag (a cert issued before ec-256 was
+#deprecated) to a new ec-384 key.
+le_test_standandalone_ECDSA_256_upgrade() {
+  if [ "$NO_ECC_CASES" ] ; then
+    _info "Skipped by NO_ECC_CASES"
+    __CASE_SKIPPED="1"
+    return 0
+  fi
+
+  #the renewal issues an ec-384 cert
+  if [ "$NO_ECC_384" ] ; then
+    _info "Skipped by NO_ECC_384"
+    __CASE_SKIPPED="1"
+    return 0
+  fi
+
+  if ! grep "_keylength_replacement" "acme.sh/$PROJECT_ENTRY" >/dev/null 2>&1 ; then
+    _info "Skipped, no ec-256 deprecation in this branch"
+    __CASE_SKIPPED="1"
+    return 0
+  fi
+
+  lehome="$DEFAULT_HOME"
+
+  if [ -z "$TestingDomain" ] ; then
+    __fail "Please define TestingDomain and try again."
+    return 1
+  fi
+
+  rm -rf "$lehome/$TestingDomain$ECC_SUFFIX"
+  _kup_conf="$lehome/$TestingDomain$ECC_SUFFIX/$TestingDomain.conf"
+  _kup_csr="$lehome/$TestingDomain$ECC_SUFFIX/$TestingDomain.csr"
+
+  _assertcmd "$lehome/$PROJECT_ENTRY  --server \"$TEST_ACME_Server\"  --issue -d $TestingDomain --standalone -k ec-256 --force" ||  return
+  _assertkeylengthstate "$_kup_conf" "$_kup_csr" "1" "ec-256" "prime256v1" || return
+
+  sleep 5
+  _assertcmd "$lehome/$PROJECT_ENTRY  --server \"$TEST_ACME_Server\"  --issue -d $TestingDomain --standalone -k ec-384 --force" ||  return
+  _assertkeylengthstate "$_kup_conf" "$_kup_csr" "" "ec-384" "secp384r1" || return
+
+  sleep 5
+  _assertcmd "$lehome/$PROJECT_ENTRY  --server \"$TEST_ACME_Server\"  --issue -d $TestingDomain --standalone -k ec-256 --force" ||  return
+  _assertkeylengthstate "$_kup_conf" "$_kup_csr" "1" "ec-256" "prime256v1" || return
+
+  DOMAIN_CONF="$_kup_conf" $lehome/$PROJECT_ENTRY _cleardomainconf Le_KeepKeylength >/dev/null 2>&1
+  sleep 5
+  _assertcmd "$lehome/$PROJECT_ENTRY --renew --server \"$TEST_ACME_Server\" -d $TestingDomain --force --ecc" ||  return
+  _assertkeylengthstate "$_kup_conf" "$_kup_csr" "" "ec-384" "secp384r1" || return
+  _assertcert "$lehome/$TestingDomain$ECC_SUFFIX/$TestingDomain.cer" "$TestingDomain" "$CA_ECDSA" || return
+  #the staged ec-384 key replaced the domain key once the cert was there
+  _assertkeymatchcert "$lehome/$TestingDomain$ECC_SUFFIX/$TestingDomain.key" "$lehome/$TestingDomain$ECC_SUFFIX/$TestingDomain.cer" "secp384r1" || return
+  _assertnotexists "$lehome/$TestingDomain$ECC_SUFFIX/$TestingDomain.key.new" || return
+
+  if [ -z "$NO_REVOKE" ]; then
+    sleep 5
+    _assertcmd "$lehome/$PROJECT_ENTRY --revoke -d $TestingDomain --ecc" ||  return
+  fi
+}
+
+#--always-force-new-domain-key pre-generates the next key, which may be
+#published already (TLSA). A renewal that moves ec-256 to ec-384 uses that
+#ec-256 key once and pre-generates an ec-384 one, the renewal after that
+#uses the ec-384 key.
+le_test_standandalone_ECDSA_256_upgrade_next_key() {
+  if [ "$QUICK_TEST" ] ; then
+    _info "Skipped by QUICK_TEST"
+    __CASE_SKIPPED="1"
+    return 0
+  fi
+
+  if [ "$NO_ECC_CASES" ] ; then
+    _info "Skipped by NO_ECC_CASES"
+    __CASE_SKIPPED="1"
+    return 0
+  fi
+
+  #the renewal issues an ec-384 cert
+  if [ "$NO_ECC_384" ] ; then
+    _info "Skipped by NO_ECC_384"
+    __CASE_SKIPPED="1"
+    return 0
+  fi
+
+  if ! grep "_keylength_replacement" "acme.sh/$PROJECT_ENTRY" >/dev/null 2>&1 ; then
+    _info "Skipped, no ec-256 deprecation in this branch"
+    __CASE_SKIPPED="1"
+    return 0
+  fi
+
+  lehome="$DEFAULT_HOME"
+
+  if [ -z "$TestingDomain" ] ; then
+    __fail "Please define TestingDomain and try again."
+    return 1
+  fi
+
+  rm -rf "$lehome/$TestingDomain$ECC_SUFFIX"
+  _kun_conf="$lehome/$TestingDomain$ECC_SUFFIX/$TestingDomain.conf"
+  _kun_csr="$lehome/$TestingDomain$ECC_SUFFIX/$TestingDomain.csr"
+
+  _kun_key="$lehome/$TestingDomain$ECC_SUFFIX/$TestingDomain.key"
+  _kun_cer="$lehome/$TestingDomain$ECC_SUFFIX/$TestingDomain.cer"
+  _kun_saved="$lehome/$TestingDomain$ECC_SUFFIX/next.saved"
+
+  _assertcmd "$lehome/$PROJECT_ENTRY  --server \"$TEST_ACME_Server\"  --issue -d $TestingDomain --standalone -k ec-256 --force --always-force-new-domain-key" ||  return
+  _assertexists "$_kun_key.next" || return
+  _assertkeylengthstate "$_kun_conf" "$_kun_csr" "1" "ec-256" "prime256v1" || return
+
+  DOMAIN_CONF="$_kun_conf" $lehome/$PROJECT_ENTRY _cleardomainconf Le_KeepKeylength >/dev/null 2>&1
+  cat "$_kun_key.next" >"$_kun_saved"
+  sleep 5
+  _assertcmd "$lehome/$PROJECT_ENTRY --renew --server \"$TEST_ACME_Server\" -d $TestingDomain --force --ecc" ||  return
+  _assertkeylengthstate "$_kun_conf" "$_kun_csr" "" "ec-256" "prime256v1" || return
+  _assertText "same" "$(_kl_same "$_kun_saved" "$_kun_key")" || return
+  _assertkeymatchcert "$_kun_key" "$_kun_cer" "prime256v1" || return
+  _assertText "ec-384" "$(DOMAIN_CONF="$_kun_conf" $lehome/$PROJECT_ENTRY _readdomainconf Le_NextKeylength)" || return
+
+  cat "$_kun_key.next" >"$_kun_saved"
+  sleep 5
+  _assertcmd "$lehome/$PROJECT_ENTRY --renew --server \"$TEST_ACME_Server\" -d $TestingDomain --force --ecc" ||  return
+  _assertkeylengthstate "$_kun_conf" "$_kun_csr" "" "ec-384" "secp384r1" || return
+  _assertText "same" "$(_kl_same "$_kun_saved" "$_kun_key")" || return
+  _assertkeymatchcert "$_kun_key" "$_kun_cer" "secp384r1" || return
+
+  if [ -z "$NO_REVOKE" ]; then
+    sleep 5
+    _assertcmd "$lehome/$PROJECT_ENTRY --revoke -d $TestingDomain --ecc" ||  return
+  fi
 }
 
 le_test_standandalone_ECDSA_256_SAN_renew_v2() {
@@ -1682,7 +1850,7 @@ le_test_standandalone_ECDSA_256_SAN_renew_v2() {
   ca="$certdir/ca.cer"
   full="$certdir/full.cer"
   
-  _assertcmd "$lehome/$PROJECT_ENTRY --server \"$TEST_ACME_Server\"  --issue -d \"$TestingDomain\" -d \"$TestingAltDomains\" --standalone --keylength ec-256 --certpath '$cert' --keypath '$key'  --capath '$ca'  --reloadcmd 'echo this is reload'  --fullchainpath  '$full'" ||  return
+  _assertcmd "$lehome/$PROJECT_ENTRY --server \"$TEST_ACME_Server\"  --issue -d \"$TestingDomain\" -d \"$TestingAltDomains\" --standalone --keylength ec-256 --force --certpath '$cert' --keypath '$key'  --capath '$ca'  --reloadcmd 'echo this is reload'  --fullchainpath  '$full'" ||  return
   
   _assertfileequals "$lehome/$TestingDomain$ECC_SUFFIX/$TestingDomain.cer" "$cert" ||  return
   _assertfileequals "$lehome/$TestingDomain$ECC_SUFFIX/$TestingDomain.key" "$key" ||  return
@@ -2117,7 +2285,7 @@ le_test_dns_manual_renew() {
   #$TestingDomain cannot leak in either; challtestsrv answers the dns-01
   #lookup for any name.
   _dm_domain="dnsmanual.$TestingDomain"
-  #the default key type is ec-256, so the cert lands in the _ecc directory
+  #the default key type is ECC, so the cert lands in the _ecc directory
   _dm_cert="$lehome/$_dm_domain$ECC_SUFFIX/$_dm_domain.cer"
   rm -rf "$lehome/$_dm_domain"
   rm -rf "$lehome/$_dm_domain$ECC_SUFFIX"
@@ -2305,10 +2473,10 @@ le_test_standandalone_ECDSA_256_pkcs12() {
 
   rm -rf "$lehome/$TestingDomain$ECC_SUFFIX"
  
-  _assertcmd "$lehome/$PROJECT_ENTRY  --server \"$TEST_ACME_Server\"  --issue -d $TestingDomain --standalone -k ec-256" ||  return
+  _assertcmd "$lehome/$PROJECT_ENTRY  --server \"$TEST_ACME_Server\"  --issue -d $TestingDomain --standalone -k ec-256 --force" ||  return
   _assertcert "$lehome/$TestingDomain$ECC_SUFFIX/$TestingDomain.cer" "$TestingDomain" "$CA_ECDSA" || return
   _assertcert "$lehome/$TestingDomain$ECC_SUFFIX/ca.cer" "$CA_ECDSA" || return
-  
+
   _assertcmd "$lehome/$PROJECT_ENTRY  --server \"$TEST_ACME_Server\"  --to-pkcs12 -d $TestingDomain --password test  --ecc" ||  return
   
   _assertcmd "test -f $lehome/$TestingDomain$ECC_SUFFIX/$TestingDomain.pfx"
@@ -2356,7 +2524,7 @@ le_test_standandalone_ECDSA_256_pkcs8() {
 
   rm -rf "$lehome/$TestingDomain$ECC_SUFFIX"
 
-  _assertcmd "$lehome/$PROJECT_ENTRY  --server \"$TEST_ACME_Server\"  --issue -d $TestingDomain --standalone -k ec-256" ||  return
+  _assertcmd "$lehome/$PROJECT_ENTRY  --server \"$TEST_ACME_Server\"  --issue -d $TestingDomain --standalone -k ec-256 --force" ||  return
 
   _assertcmd "$lehome/$PROJECT_ENTRY  --to-pkcs8 -d $TestingDomain --password test8  --ecc" ||  return
   _assertcmd "test -f $lehome/$TestingDomain$ECC_SUFFIX/$TestingDomain.pkcs8"
@@ -2415,6 +2583,316 @@ le_test_shell() {
   _errobj968="$(echo "$_errjson968" | $lehome/$PROJECT_ENTRY _egrep_o '"error":[{][^}]*')"
   _errdetail968="$(echo "$_errobj968" | $lehome/$PROJECT_ENTRY _egrep_o '"detail": *"[^"]*' | cut -d '"' -f 4)"
   _assertText "Incorrect TXT record" "$_errdetail968"  ||  return
+}
+
+#ec-256 and the P-256 curve names openssl takes are no longer recommended
+#and map to ec-384, every other key length maps to nothing
+le_test_keylength_replacement() {
+  if ! grep "_keylength_replacement" "acme.sh/$PROJECT_ENTRY" >/dev/null 2>&1 ; then
+    _info "Skipped, no ec-256 deprecation in this branch"
+    __CASE_SKIPPED="1"
+    return 0
+  fi
+  lehome="$DEFAULT_HOME"
+
+  for _klp_len in ec-256 prime256v1 secp256r1 P-256; do
+    _assertText "ec-384" "$($lehome/$PROJECT_ENTRY _keylength_replacement "$_klp_len")"  ||  return
+  done
+  for _klp_len in ec-384 ec-521 secp384r1 2048 ec-256-extra ""; do
+    _assertText "" "$($lehome/$PROJECT_ENTRY _keylength_replacement "$_klp_len")"  ||  return
+  done
+}
+
+#Prints a new temp dir, nothing if none can be made. A case that gets
+#nothing must stop: an empty --home would be the CI home.
+_kl_tmphome() {
+  _klt_dir="$(mktemp -d 2>/dev/null)"
+  if [ "$_klt_dir" ] && [ -d "$_klt_dir" ]; then
+    echo "$_klt_dir"
+  fi
+}
+
+#home domain isecc
+#Runs renew with --force and no network: the CA directory and the account
+#are stubbed and the new order fails, the way a CA outage does. Prints the
+#return code of renew.
+_kl_renew_offline() {
+  (
+    _klo_home="$1"
+    _klo_domain="$2"
+    _klo_ecc="$3"
+    #sourcing runs main "$@": give it a no-op
+    set -- :
+    . "$lehome/$PROJECT_ENTRY" >/dev/null 2>&1
+    LE_WORKING_DIR="$_klo_home"
+    LE_CONFIG_HOME="$_klo_home"
+    CERT_HOME="$_klo_home"
+    NO_ARI=1
+    FORCE=1
+    _initAPI() {
+      ACME_NEW_ORDER="https://ca.invalid/new-order"
+      return 0
+    }
+    _regAccount() {
+      return 0
+    }
+    _on_before_issue() {
+      return 0
+    }
+    _send_notify() {
+      return 0
+    }
+    _send_signed_request() {
+      code=503
+      response='{"type":"urn:ietf:params:acme:error:serverInternal","status":503,"detail":"down"}'
+      return 1
+    }
+    renew "$_klo_domain" "$_klo_ecc" >/dev/null 2>&1
+    echo "$?"
+  )
+}
+
+#home domain dir-suffix keylength keep file
+#Writes the conf of an issued domain and a placeholder key or csr file.
+_kl_fake_domain() {
+  _klf_dir="$1/$2$3"
+  mkdir -p "$_klf_dir"
+  printf "Le_Domain='%s'\nLe_Alt='no'\nLe_Webroot='no'\nLe_API='https://ca.invalid/directory'\n" "$2" >"$_klf_dir/$2.conf"
+  if [ "$4" ]; then
+    printf "Le_Keylength='%s'\n" "$4" >>"$_klf_dir/$2.conf"
+  fi
+  if [ "$5" ]; then
+    printf "Le_KeepKeylength='%s'\n" "$5" >>"$_klf_dir/$2.conf"
+  fi
+  echo "placeholder" >"$_klf_dir/$2.$6"
+}
+
+#The commands that create a key refuse ec-256 (and the P-256 curve names) for
+#--keylength and --accountkeylength unless --force is given, before anything
+#is created or sent to a CA, and name the option in the error. A command
+#_process does not check (a renewal, --cron) that registers a new account is
+#refused when the account key is made. The other commands ignore the key
+#length, so ec-256 must not make them fail. A temp home keeps the CI account
+#and certs untouched.
+le_test_keylength_refused() {
+  if ! grep "_keylength_replacement" "acme.sh/$PROJECT_ENTRY" >/dev/null 2>&1 ; then
+    _info "Skipped, no ec-256 deprecation in this branch"
+    __CASE_SKIPPED="1"
+    return 0
+  fi
+  lehome="$DEFAULT_HOME"
+  _klr_home="$(_kl_tmphome)"
+  if [ -z "$_klr_home" ]; then
+    __fail "Cannot create a temp dir."
+    return 1
+  fi
+  _klr_d="keylength.example.com"
+  _klr_key="$_klr_home/$_klr_d$ECC_SUFFIX/$_klr_d.key"
+
+  _klr_got=""
+  for _klr_args in "--create-domain-key -d $_klr_d -k ec-256" "--create-domain-key -d $_klr_d -k prime256v1" "--issue -d $_klr_d --standalone -k P-256"; do
+    _klr_out="$($lehome/$PROJECT_ENTRY --home "$_klr_home" --config-home "$_klr_home" $_klr_args 2>&1)"
+    _klr_rc="$?"
+    _klr_verdict=notrefused
+    case "$_klr_out" in
+    *"--keylength "*" is no longer recommended"*) _klr_verdict=refused ;;
+    esac
+    if [ "$_klr_rc" = "0" ]; then
+      _klr_verdict="${_klr_verdict}0"
+    fi
+    _klr_got="$_klr_got $_klr_verdict"
+  done
+  _assertText " refused refused refused" "$_klr_got"  ||  return
+
+  _klr_got=""
+  for _klr_args in "--create-account-key -ak ec-256" "--create-account-key -ak secp256r1" "--issue -d $_klr_d --standalone -ak ec-256" "--sign-csr --csr $_klr_home/none.csr -w $_klr_home -ak ec-256" "--register-account -ak ec-256" "--update-account-key -ak ec-256"; do
+    _klr_out="$($lehome/$PROJECT_ENTRY --home "$_klr_home" --config-home "$_klr_home" $_klr_args 2>&1)"
+    _klr_rc="$?"
+    _klr_verdict=notrefused
+    case "$_klr_out" in
+    *"--accountkeylength "*" is no longer recommended"*) _klr_verdict=refused ;;
+    esac
+    if [ "$_klr_rc" = "0" ]; then
+      _klr_verdict="${_klr_verdict}0"
+    fi
+    _klr_got="$_klr_got $_klr_verdict"
+  done
+  _assertText " refused refused refused refused refused refused" "$_klr_got"  ||  return
+
+  #the account key a renewal would make when it registers a new account
+  _klr_out="$(LE_WORKING_DIR="$_klr_home" LE_CONFIG_HOME="$_klr_home" $lehome/$PROJECT_ENTRY _create_account_key ec-256 2>&1)"
+  _klr_rc="$?"
+  _klr_verdict=notrefused
+  case "$_klr_out" in
+  *"--accountkeylength ec-256 is no longer recommended"*) _klr_verdict=refused ;;
+  esac
+  if [ "$_klr_rc" = "0" ]; then
+    _klr_verdict="${_klr_verdict}0"
+  fi
+  _assertText "refused" "$_klr_verdict"  ||  return
+
+  _assertcmd "$lehome/$PROJECT_ENTRY --home '$_klr_home' --config-home '$_klr_home' --list -k ec-256 -ak ec-256"  ||  return
+  _assertnotexists "$_klr_key"  ||  return
+
+  if [ -z "$NO_ECC_CASES" ]; then
+    _assertcmd "$lehome/$PROJECT_ENTRY --home '$_klr_home' --config-home '$_klr_home' --create-domain-key -d $_klr_d -k ec-256 --force"  ||  return
+    _assertexists "$_klr_key"  ||  return
+    _klr_out="$($lehome/$PROJECT_ENTRY --home "$_klr_home" --config-home "$_klr_home" --create-account-key -ak ec-256 --force 2>&1)"
+    _klr_rc="$?"
+    _klr_verdict=notcreated
+    case "$_klr_out" in
+    *"Account key creation OK"*) _klr_verdict=created ;;
+    esac
+    _assertText "created 0" "$_klr_verdict $_klr_rc"  ||  return
+  fi
+
+  rm -rf "$_klr_home"
+}
+
+#Which key length a renewal asks issue() for: ec-256 moves to ec-384 unless
+#the domain conf pins it (an inherited variable does not) or the cert is
+#signed from the user's own CSR; the P-256 curve names count as ec-256;
+#--force is no opt-out; an empty Le_Keylength is 2048. Runs renewAll with a
+#stub issue(), nothing is sent anywhere.
+le_test_keylength_renew_policy() {
+  if ! grep "_keylength_replacement" "acme.sh/$PROJECT_ENTRY" >/dev/null 2>&1 ; then
+    _info "Skipped, no ec-256 deprecation in this branch"
+    __CASE_SKIPPED="1"
+    return 0
+  fi
+  lehome="$DEFAULT_HOME"
+  _krp_home="$(_kl_tmphome)"
+  if [ -z "$_krp_home" ]; then
+    __fail "Cannot create a temp dir."
+    return 1
+  fi
+
+  _kl_fake_domain "$_krp_home" a.example.com "$ECC_SUFFIX" ec-256 1 key
+  _kl_fake_domain "$_krp_home" b.example.com "$ECC_SUFFIX" ec-256 "" key
+  _kl_fake_domain "$_krp_home" c.example.com "$ECC_SUFFIX" ec-256 "" csr
+  _kl_fake_domain "$_krp_home" d.example.com "$ECC_SUFFIX" prime256v1 "" csr
+  _kl_fake_domain "$_krp_home" e.example.com "$ECC_SUFFIX" P-256 "" key
+  _kl_fake_domain "$_krp_home" f.example.com "" "" "" key
+  (
+    _krp_h="$_krp_home"
+    set -- :
+    . "$lehome/$PROJECT_ENTRY" >/dev/null 2>&1
+    LE_WORKING_DIR="$_krp_h"
+    LE_CONFIG_HOME="$_krp_h"
+    CERT_HOME="$_krp_h"
+    NO_ARI=1
+    FORCE=1
+    Le_KeepKeylength=1
+    export Le_KeepKeylength
+    _send_notify() {
+      return 0
+    }
+    issue() {
+      echo "$2:$4" >>"$_krp_h/issued.log"
+      return 0
+    }
+    renewAll >/dev/null 2>&1
+  )
+  _krp_want="$(printf "%s\n" "a.example.com:ec-256" "b.example.com:ec-384" "c.example.com:ec-256" "d.example.com:prime256v1" "e.example.com:ec-384" "f.example.com:2048")"
+  _assertText "$_krp_want" "$(cat "$_krp_home/issued.log" 2>/dev/null)"  ||  return
+
+  rm -rf "$_krp_home"
+}
+
+#A renewal that moves ec-256 to ec-384 makes the new key as <key>.new and
+#keeps the domain key and Le_Keylength until the new cert is there, so a
+#renewal that fails at the CA leaves the key that matches the cert.
+le_test_keylength_renew_staged() {
+  if [ "$NO_ECC_CASES" ] || [ "$NO_ECC_384" ] ; then
+    _info "Skipped by NO_ECC_CASES or NO_ECC_384"
+    __CASE_SKIPPED="1"
+    return 0
+  fi
+  if ! grep "_keylength_replacement" "acme.sh/$PROJECT_ENTRY" >/dev/null 2>&1 ; then
+    _info "Skipped, no ec-256 deprecation in this branch"
+    __CASE_SKIPPED="1"
+    return 0
+  fi
+  lehome="$DEFAULT_HOME"
+  _krs_home="$(_kl_tmphome)"
+  if [ -z "$_krs_home" ]; then
+    __fail "Cannot create a temp dir."
+    return 1
+  fi
+  _krs_d="staged.example.com"
+  _krs_dir="$_krs_home/$_krs_d$ECC_SUFFIX"
+  _krs_key="$_krs_dir/$_krs_d.key"
+  _krs_conf="$_krs_dir/$_krs_d.conf"
+
+  _assertcmd "$lehome/$PROJECT_ENTRY --home '$_krs_home' --config-home '$_krs_home' --create-domain-key -d $_krs_d -k ec-256 --force"  ||  return
+  printf "Le_Domain='%s'\nLe_Alt='no'\nLe_Webroot='no'\nLe_API='https://ca.invalid/directory'\n" "$_krs_d" >>"$_krs_conf"
+  cat "$_krs_key" >"$_krs_home/key.saved"
+
+  _assertText "1" "$(_kl_renew_offline "$_krs_home" "$_krs_d" "ecc")"  ||  return
+  _assertText "same" "$(_kl_same "$_krs_home/key.saved" "$_krs_key")"  ||  return
+  _assertText "ec-256" "$(DOMAIN_CONF="$_krs_conf" $lehome/$PROJECT_ENTRY _readdomainconf Le_Keylength)"  ||  return
+  _assertexists "$_krs_key.new"  ||  return
+  _krs_curve=other
+  case "$(openssl ec -in "$_krs_key.new" -noout -text 2>/dev/null)" in
+  *secp384r1*) _krs_curve=secp384r1 ;;
+  esac
+  _assertText "secp384r1" "$_krs_curve"  ||  return
+  #the CSR sent to the CA is for the staged key
+  _assertText "secp384r1" "$($lehome/$PROJECT_ENTRY _readKeyLengthFromCSR "$_krs_dir/$_krs_d.csr")"  ||  return
+
+  rm -rf "$_krs_home"
+}
+
+#--always-force-new-domain-key: a renewal that moves ec-256 to ec-384 uses
+#the pre-generated ec-256 key (it may be published in TLSA) and pre-generates
+#an ec-384 one, the next renewal uses that. Older versions did not save
+#Le_NextKeylength, their next key has the domain key length.
+le_test_keylength_next_key_local() {
+  if [ "$NO_ECC_CASES" ] || [ "$NO_ECC_384" ] ; then
+    _info "Skipped by NO_ECC_CASES or NO_ECC_384"
+    __CASE_SKIPPED="1"
+    return 0
+  fi
+  if ! grep "_keylength_replacement" "acme.sh/$PROJECT_ENTRY" >/dev/null 2>&1 ; then
+    _info "Skipped, no ec-256 deprecation in this branch"
+    __CASE_SKIPPED="1"
+    return 0
+  fi
+  lehome="$DEFAULT_HOME"
+  _knl_home="$(_kl_tmphome)"
+  if [ -z "$_knl_home" ]; then
+    __fail "Cannot create a temp dir."
+    return 1
+  fi
+  _knl_d="nextkey.example.com"
+  _knl_dir="$_knl_home/$_knl_d$ECC_SUFFIX"
+  _knl_key="$_knl_dir/$_knl_d.key"
+  _knl_conf="$_knl_dir/$_knl_d.conf"
+
+  _assertcmd "$lehome/$PROJECT_ENTRY --home '$_knl_home' --config-home '$_knl_home' --create-domain-key -d $_knl_d -k ec-256 --force"  ||  return
+  $lehome/$PROJECT_ENTRY _createkey ec-256 "$_knl_key.next" >/dev/null 2>&1
+  _assertexists "$_knl_key.next"  ||  return
+  printf "Le_Domain='%s'\nLe_Alt='no'\nLe_Webroot='no'\nLe_API='https://ca.invalid/directory'\nLe_ForceNewDomainKey='1'\n" "$_knl_d" >>"$_knl_conf"
+
+  cat "$_knl_key.next" >"$_knl_home/next.saved"
+  _assertText "1" "$(_kl_renew_offline "$_knl_home" "$_knl_d" "ecc")"  ||  return
+  _assertText "same" "$(_kl_same "$_knl_home/next.saved" "$_knl_key")"  ||  return
+  _assertText "ec-256" "$(DOMAIN_CONF="$_knl_conf" $lehome/$PROJECT_ENTRY _readdomainconf Le_Keylength)"  ||  return
+  _assertText "ec-384" "$(DOMAIN_CONF="$_knl_conf" $lehome/$PROJECT_ENTRY _readdomainconf Le_NextKeylength)"  ||  return
+  _assertnotexists "$_knl_key.new"  ||  return
+  _knl_curve=other
+  case "$(openssl ec -in "$_knl_key.next" -noout -text 2>/dev/null)" in
+  *secp384r1*) _knl_curve=secp384r1 ;;
+  esac
+  _assertText "secp384r1" "$_knl_curve"  ||  return
+
+  cat "$_knl_key.next" >"$_knl_home/next.saved"
+  _assertText "1" "$(_kl_renew_offline "$_knl_home" "$_knl_d" "ecc")"  ||  return
+  _assertText "same" "$(_kl_same "$_knl_home/next.saved" "$_knl_key")"  ||  return
+  _assertText "ec-384" "$(DOMAIN_CONF="$_knl_conf" $lehome/$PROJECT_ENTRY _readdomainconf Le_Keylength)"  ||  return
+  _assertText "secp384r1" "$($lehome/$PROJECT_ENTRY _readKeyLengthFromCSR "$_knl_dir/$_knl_d.csr")"  ||  return
+
+  rm -rf "$_knl_home"
 }
 
 #--to-pkcs12 / --to-pkcs8 must fail when openssl fails: the export helpers
@@ -4373,7 +4851,7 @@ le_test_standandalone_blank_lines() {
 
   _assertcmd "$lehome/$PROJECT_ENTRY --server \"$TEST_ACME_Server\"  --issue -d \"$TestingDomain\" --standalone" ||  return
   _assertcmd "$lehome/$PROJECT_ENTRY --install-cert -d \"$TestingDomain\" --cert-file '$_sbl_cert' --key-file '$_sbl_key' --ca-file '$_sbl_ca' --fullchain-file '$_sbl_full'" ||  return
-  #the default keylength is ec-256, so the issuer is the ECC CA
+  #the default keylength is ECC, so the issuer is the ECC CA
   _assertcert "$_sbl_cert" "$TestingDomain" "$CA_ECDSA" || return
 
   #spell out space and tab: Solaris grep has no [[:space:]] class
