@@ -4260,6 +4260,25 @@ le_test_read_altnames_from_csr() {
   _assertText "www.example.com" "$(__gen_csr_and_read_altnames "example.com" "DNS:www.example.com")"  ||  return
 }
 
+#keylength -> make a key and a CSR for it, print the key length read from the CSR
+__gen_csr_and_read_keylength() {
+  __kcsr_tmp="/tmp/le_test_kcsr.$$"
+  mkdir -p "$__kcsr_tmp"
+  rm -f "$__kcsr_tmp/t.key" "$__kcsr_tmp/t.csr"
+  printf "[ req_distinguished_name ]\n[ req ]\ndistinguished_name = req_distinguished_name\n" >"$__kcsr_tmp/req.conf"
+  $lehome/$PROJECT_ENTRY _createkey "$1" "$__kcsr_tmp/t.key" >/dev/null 2>&1
+  openssl req -new -sha256 -key "$__kcsr_tmp/t.key" -subj "/CN=example.com" -config "$__kcsr_tmp/req.conf" -out "$__kcsr_tmp/t.csr" >/dev/null 2>&1
+  $lehome/$PROJECT_ENTRY _readKeyLengthFromCSR "$__kcsr_tmp/t.csr"
+}
+
+#Where egrep has no -o (Oracle Solaris) _egrep_o falls back to sed, which took
+#the ^ of a ^-anchored pattern as a literal: the key length came back empty.
+le_test_read_keylength_from_csr() {
+  _assertText "prime256v1" "$(__gen_csr_and_read_keylength ec-256)"  ||  return
+  _assertText "secp384r1" "$(__gen_csr_and_read_keylength ec-384)"  ||  return
+  _assertText "2048" "$(__gen_csr_and_read_keylength 2048)"  ||  return
+}
+
 
 le_test_send_notify_clears_headers() {
 
