@@ -5181,6 +5181,90 @@ ICJEOF
 }
 
 
+#runs acme.sh --info with the given options in a home of its own, starting
+#from an empty account.conf: it must succeed, and must not run out of
+#arguments (dash exits on a failed shift, bash in POSIX mode warns).
+#sh runs it: the install gives the installed copy a bash shebang where there
+#is bash, and plain bash ignores a failed shift without a word.
+_lov_run() {
+  : >"$_lov_home/account.conf"
+  #only stderr is kept: stdout is the account.conf that --info prints.
+  #An inherited config home or account conf would take the place of --home.
+  _lov_err="$(LE_CONFIG_HOME="" ACCOUNT_CONF_PATH="" sh "$lehome/$PROJECT_ENTRY" --info --home "$_lov_home" "$@" 2>&1 >/dev/null)"
+  _lov_rc="$?"
+  _lov_shift=no
+  case "$_lov_err" in
+  *"shift: "*) _lov_shift=yes ;;
+  esac
+  if [ "$_lov_rc" != "0" ] || [ "$_lov_shift" = "yes" ]; then
+    __fail "acme.sh --info $*: exit code $_lov_rc, stderr: $_lov_err"
+    return 1
+  fi
+}
+
+#the saved line of the key, or nothing
+_lov_saved() {
+  grep "^$1=" "$_lov_home/account.conf" 2>/dev/null
+}
+
+#--log and --syslog take an optional value. As the last argument there was
+#none to shift, and the shift that ends each turn of the option loop then had
+#no argument left: dash exited with "shift: can't shift that many" before
+#anything was saved.
+le_test_log_option_value() {
+  lehome="$DEFAULT_HOME"
+  _lov_home="$(pwd)/log_option_home"
+  mkdir -p "$_lov_home"
+
+  #--log as the last argument means the default file
+  _lov_run --log || return
+  _assertText "LOG_FILE='$_lov_home/acme.sh.log'" "$(_lov_saved LOG_FILE)" || return
+  _lov_run --logfile || return
+  _assertText "LOG_FILE='$_lov_home/acme.sh.log'" "$(_lov_saved LOG_FILE)" || return
+  #an option after a bare --log is not taken as the file
+  _lov_run --log --log-level 2 || return
+  _assertText "LOG_FILE='$_lov_home/acme.sh.log'" "$(_lov_saved LOG_FILE)" || return
+  _assertText "LOG_LEVEL='2'" "$(_lov_saved LOG_LEVEL)" || return
+  #a given file is taken, as the last argument too
+  _lov_run --log "$_lov_home/custom.log" || return
+  _assertText "LOG_FILE='$_lov_home/custom.log'" "$(_lov_saved LOG_FILE)" || return
+  #and the option after it is still read
+  _lov_run --log "$_lov_home/custom.log" --log-level 2 || return
+  _assertText "LOG_FILE='$_lov_home/custom.log'" "$(_lov_saved LOG_FILE)" || return
+  _assertText "LOG_LEVEL='2'" "$(_lov_saved LOG_LEVEL)" || return
+  #an empty file is taken too, and means the default file
+  _lov_run --log "" --log-level 2 || return
+  _assertText "LOG_FILE='$_lov_home/acme.sh.log'" "$(_lov_saved LOG_FILE)" || return
+  _assertText "LOG_LEVEL='2'" "$(_lov_saved LOG_LEVEL)" || return
+
+  #SYS_LOG is saved only when there is a logger command
+  _lov_level3=""
+  _lov_level6=""
+  if _exists logger; then
+    _lov_level3="SYS_LOG='3'"
+    _lov_level6="SYS_LOG='6'"
+  fi
+  #--syslog as the last argument means the default level, 3
+  _lov_run --syslog || return
+  _assertText "$_lov_level3" "$(_lov_saved SYS_LOG)" || return
+  #an option after a bare --syslog is not taken as the level
+  _lov_run --syslog --log-level 2 || return
+  _assertText "$_lov_level3" "$(_lov_saved SYS_LOG)" || return
+  _assertText "LOG_LEVEL='2'" "$(_lov_saved LOG_LEVEL)" || return
+  #a given level is taken, as the last argument too
+  _lov_run --syslog 6 || return
+  _assertText "$_lov_level6" "$(_lov_saved SYS_LOG)" || return
+  #and the option after it is still read
+  _lov_run --syslog 6 --log-level 2 || return
+  _assertText "$_lov_level6" "$(_lov_saved SYS_LOG)" || return
+  _assertText "LOG_LEVEL='2'" "$(_lov_saved LOG_LEVEL)" || return
+  #an empty level is taken too, and means the default level
+  _lov_run --syslog "" --log-level 2 || return
+  _assertText "$_lov_level3" "$(_lov_saved SYS_LOG)" || return
+  _assertText "LOG_LEVEL='2'" "$(_lov_saved LOG_LEVEL)" || return
+}
+
+
 #expected,  actual
 _assertText() {
   if [ "$1" != "$2" ]; then
