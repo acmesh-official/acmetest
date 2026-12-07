@@ -2578,6 +2578,7 @@ le_test_stopserver() {
   # and the next --issue fails with "port 80 is already used".
   # The signal that ended a server tells who did it: 15 = the SIGTERM of
   # _stopserver, 9 = its SIGKILL, 1 = the SIGHUP of _ss_reap (left running).
+  unset _serverproc_v6 _SOCAT_ERR
 
   # a server that exits on SIGTERM
   sleep 60 &
@@ -2588,9 +2589,12 @@ le_test_stopserver() {
   _assertText "0" "$_ss_rc" || return
   _assertText "15" "$_ss_sig" || return
 
-  # a server that ignores SIGTERM, plus a second (v6) one that does not
+  # a server that ignores SIGTERM, plus a second (v6) one that does not;
+  # started while this shell ignores SIGTERM, so it never has it unignored
+  trap "" TERM
   sh -c 'trap "" TERM; exec sleep 60' &
   _ss_stubborn="$!"
+  trap - TERM
   sleep 60 &
   _ss_normal="$!"
   sleep 1
@@ -2624,13 +2628,10 @@ le_test_stopserver() {
   _assertText "0" "$_ss_rc" || return
   _assertText "15" "$_ss_sig" || return
 
-  # a server that is already gone; the socat error file is removed
-  sh -c 'exit 0' &
-  _ss_dead="$!"
-  wait "$_ss_dead"
+  # the socat error file is removed
   _ss_errfile="$(pwd)/stopserver.socat.err"
   echo "socat err" >"$_ss_errfile"
-  _SOCAT_ERR="$_ss_errfile" $lehome/$PROJECT_ENTRY _stopserver "$_ss_dead"
+  _SOCAT_ERR="$_ss_errfile" $lehome/$PROJECT_ENTRY _stopserver ""
   _ss_rc="$?"
   _ss_errleft=no
   if [ -e "$_ss_errfile" ]; then
@@ -2647,75 +2648,133 @@ le_test_stopserver() {
 le_test_killserverprocs() {
   # The exact signal sequence of _stopserver/_killserverprocs, with kill and
   # sleep mocked: no real process gets a signal and no time passes.
-  eval "$(sed -n '/^_math() {$/,/^}$/p;/^_stopserver() {$/,/^}$/p;/^_killserverprocs() {$/,/^}$/p' "$lehome/$PROJECT_ENTRY")"
-  _debug() {
-    :
+  # Only new function names are defined here: ksh93 keeps calling the old
+  # definition of a function redefined in this (virtual) subshell.
+  unset _serverproc_v6 _SOCAT_ERR
+  eval "$(sed -n '/^_stopserver() {$/,/^}$/p;/^_killserverprocs() {$/,/^}$/p' "$lehome/$PROJECT_ENTRY")"
+  _kt_errlog="$(pwd)/killserverprocs.err"
+  # _kt_set live term_survivors kill_survivors [gone_after_n_sleeps]
+  _kt_set() {
+    _kt_trace=""
+    _kt_ticks=0
+    _kt_live="$1"
+    _kt_term_survivors="$2"
+    _kt_kill_survivors="$3"
+    _kt_gone_at="$4"
   }
-  _err() {
-    _kt_trace="${_kt_trace}err $*|"
+  # true if $1 is in _kt_live
+  _kt_has() {
+    for _kt_p in $_kt_live; do
+      if [ "$_kt_p" = "$1" ]; then
+        return 0
+      fi
+    done
+    return 1
   }
   sleep() {
     _kt_trace="${_kt_trace}sleep $*|"
+    _kt_ticks=$((_kt_ticks + 1))
+    # a loop that never ends must not spin forever: the trace check fails it
+    if [ "$_kt_ticks" = "$_kt_gone_at" ] || [ "$_kt_ticks" -gt 20 ]; then
+      _kt_live=""
+    fi
   }
-  # kill -0 is true for the pids in _kt_live; SIGTERM leaves the pids in
-  # _kt_term_survivors alive, SIGKILL those in _kt_kill_survivors
+  # SIGTERM leaves the pids in _kt_term_survivors alive, SIGKILL those in
+  # _kt_kill_survivors; like the real kill it fails for a pid that is gone
   kill() {
     _kt_trace="${_kt_trace}kill $*|"
     if [ "$1" = "-0" ]; then
-      for _kt_p in $_kt_live; do
-        if [ "$_kt_p" = "$2" ]; then
-          return 0
-        fi
-      done
-      return 1
+      _kt_has "$2"
+      return
     fi
+    _kt_new="$_kt_term_survivors"
     if [ "$1" = "-9" ]; then
-      _kt_live="$_kt_kill_survivors"
-    else
-      _kt_live="$_kt_term_survivors"
+      _kt_new="$_kt_kill_survivors"
+      shift
     fi
-    return 0
+    _kt_rc=0
+    for _kt_q in "$@"; do
+      if ! _kt_has "$_kt_q"; then
+        _kt_rc=1
+      fi
+    done
+    _kt_live="$_kt_new"
+    return "$_kt_rc"
   }
+  # _kt_reported: whether the error log names 41001 as not stoppable
+  _kt_check_err() {
+    _kt_errtext="$(cat "$_kt_errlog")"
+    rm -f "$_kt_errlog"
+    _kt_reported=no
+    case "$_kt_errtext" in
+    *"Can not stop the server process: 41001"*)
+      _kt_reported=yes
+      ;;
+    esac
+  }
+
+  # the mocks must be the ones called, before any number is used as a pid
+  _kt_set "" "" ""
+  kill -0 le-test-mock-canary 2>/dev/null
+  sleep 0
+  _assertText "kill -0 le-test-mock-canary|sleep 0|" "$_kt_trace" || return
 
   # pids that are not positive decimal numbers are never signaled:
   # "kill 0" / "kill -1" would hit the whole process group / every process
-  _kt_trace=""
-  _kt_live="0 00 -1 abc 12x"
-  _kt_term_survivors="$_kt_live"
-  _kt_kill_survivors="$_kt_live"
+  _kt_set "0 00 -1 abc 12x" "0 00 -1 abc 12x" "0 00 -1 abc 12x"
   _killserverprocs 0 00 -1 abc 12x ""
   _assertText "0" "$?" || return
   _assertText "" "$_kt_trace" || return
+  # one pid argument is one pid: no word splitting, no pathname expansion
+  _kt_set "41001 41002" "41001 41002" "41001 41002"
+  _serverproc_v6="*"
+  _stopserver "41001 41002"
+  _assertText "0" "$?" || return
+  _assertText "" "$_kt_trace" || return
+  _assertText "" "$_serverproc_v6" || return
 
   # both exit on SIGTERM: one probe each, no sleep, no SIGKILL
-  _kt_trace=""
-  _kt_live="41001 41002"
-  _kt_term_survivors=""
-  _kt_kill_survivors=""
+  _kt_set "41001 41002" "" ""
   _serverproc_v6="41002"
   _stopserver 41001
   _assertText "0" "$?" || return
   _assertText "" "$_serverproc_v6" || return
   _assertText "kill 41001 41002|kill -0 41001|kill -0 41002|" "$_kt_trace" || return
 
+  # already gone: the failing SIGTERM is fine
+  _kt_set "" "" ""
+  _killserverprocs 41001
+  _assertText "0" "$?" || return
+  _assertText "kill 41001|kill -0 41001|" "$_kt_trace" || return
+
+  # gone in the 5th second after SIGTERM: no SIGKILL
+  _kt_set "41001" "41001" "41001" 5
+  _killserverprocs 41001
+  _assertText "0" "$?" || return
+  _assertText "kill 41001|kill -0 41001|sleep 1|kill -0 41001|sleep 1|kill -0 41001|sleep 1|kill -0 41001|sleep 1|kill -0 41001|sleep 1|kill -0 41001|" "$_kt_trace" || return
+
   # 41001 ignores SIGTERM: SIGKILL after 5 one-second waits, to it only
-  _kt_trace=""
-  _kt_live="41001 41002"
-  _kt_term_survivors="41001"
-  _kt_kill_survivors=""
+  _kt_set "41001 41002" "41001" ""
   _killserverprocs 41001 41002
   _assertText "0" "$?" || return
   _assertText "kill 41001 41002|kill -0 41001|kill -0 41002|sleep 1|kill -0 41001|sleep 1|kill -0 41001|sleep 1|kill -0 41001|sleep 1|kill -0 41001|sleep 1|kill -0 41001|kill -9 41001|sleep 1|kill -0 41001|" "$_kt_trace" || return
 
+  _kt_long="kill 41001|kill -0 41001|sleep 1|kill -0 41001|sleep 1|kill -0 41001|sleep 1|kill -0 41001|sleep 1|kill -0 41001|sleep 1|kill -0 41001|kill -9 41001|sleep 1|kill -0 41001|sleep 1|kill -0 41001|sleep 1|kill -0 41001|"
+  # gone in the 3rd second after SIGKILL: still a success
+  _kt_set "41001" "41001" "41001" 8
+  _killserverprocs 41001 2>"$_kt_errlog"
+  _assertText "0" "$?" || return
+  _kt_check_err
+  _assertText "no" "$_kt_reported" || return
+  _assertText "$_kt_long" "$_kt_trace" || return
+
   # still there 3s after SIGKILL: report it, and _stopserver returns 1
-  _kt_trace=""
-  _kt_live="41001"
-  _kt_term_survivors="41001"
-  _kt_kill_survivors="41001"
-  _serverproc_v6=""
-  _stopserver 41001
+  _kt_set "41001" "41001" "41001"
+  _stopserver 41001 2>"$_kt_errlog"
   _assertText "1" "$?" || return
-  _assertText "kill 41001|kill -0 41001|sleep 1|kill -0 41001|sleep 1|kill -0 41001|sleep 1|kill -0 41001|sleep 1|kill -0 41001|sleep 1|kill -0 41001|kill -9 41001|sleep 1|kill -0 41001|sleep 1|kill -0 41001|sleep 1|kill -0 41001|err Can not stop the server process: 41001|" "$_kt_trace" || return
+  _kt_check_err
+  _assertText "yes" "$_kt_reported" || return
+  _assertText "$_kt_long" "$_kt_trace" || return
 }
 
 le_test_shell() {
