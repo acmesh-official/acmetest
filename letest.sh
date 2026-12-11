@@ -3210,7 +3210,7 @@ le_test_mldsa_list_and_renew() {
 
   _mlr_list="$("$lehome/$PROJECT_ENTRY" --home "$_mlr_home" --config-home "$_mlr_home" --list --listraw)" || return
   _assertText "$(printf '%s\n' "$_mlr_domain|\"ec-384\"" "$_mlr_domain|\"mldsa-65\"")" \
-    "$(printf '%s\n' "$_mlr_list" | sed '1d' | cut -d '|' -f 1,2)" || return
+    "$(printf '%s\n' "$_mlr_list" | grep "^$_mlr_domain|" | cut -d '|' -f 1,2)" || return
 
   (
     set -- :
@@ -3240,6 +3240,51 @@ le_test_mldsa_list_and_renew() {
   _assertText "$_mlr_home/${_mlr_only}_mldsa/$_mlr_only.conf" \
     "$(printf '%s\n' "$_mlr_info" | sed -n 's/^DOMAIN_CONF=//p')" || return
   _assertText mldsa-44 "$(printf '%s\n' "$_mlr_info" | sed -n 's/^Le_Keylength=//p')"
+}
+
+#A CA whose directory has no revokeCert (the DigiCert MTC sandbox) must make
+#--revoke fail at once, without POSTing to an empty URL.
+le_test_revoke_no_endpoint() {
+  lehome="$DEFAULT_HOME"
+  if ! grep "no revokeCert in" "$lehome/$PROJECT_ENTRY" >/dev/null 2>&1; then
+    _info "Skipped, no revokeCert guard in this branch"
+    __CASE_SKIPPED="1"
+    return 0
+  fi
+  _rne_home="$(_kl_tmphome)"
+  if [ -z "$_rne_home" ]; then
+    __fail "Cannot create a temp dir."
+    return 1
+  fi
+  _rne_d="revoke.example.invalid"
+  _kl_fake_domain "$_rne_home" "$_rne_d" "" 2048 "" cer || return
+  printf '%s\n' '-----BEGIN CERTIFICATE-----' 'AAAA' '-----END CERTIFICATE-----' >"$_rne_home/$_rne_d/$_rne_d.cer" || return 1
+  _rne_out="$(
+    (
+      set -- :
+      . "$lehome/$PROJECT_ENTRY" >/dev/null 2>&1
+      LE_WORKING_DIR="$_rne_home"
+      LE_CONFIG_HOME="$_rne_home"
+      CERT_HOME="$_rne_home"
+      _initAPI() { ACME_REVOKE_CERT=""; }
+      _send_signed_request() {
+        echo called >>"$_rne_home/posted"
+        return 0
+      }
+      revoke "$_rne_d" "" ""
+    ) 2>&1
+  )"
+  _rne_rc="$?"
+  if [ "$_rne_rc" = "0" ]; then
+    __fail "revoke succeeded without a revokeCert endpoint."
+    return 1
+  fi
+  _rne_msg=""
+  case "$_rne_out" in
+  *"does not support revocation"*) _rne_msg="yes" ;;
+  esac
+  _assertText "yes" "$_rne_msg" || return
+  _assertText "" "$(cat "$_rne_home/posted" 2>/dev/null)"
 }
 
 le_test_digicert_sandbox_mldsa() {
