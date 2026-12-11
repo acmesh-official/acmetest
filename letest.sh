@@ -4939,6 +4939,11 @@ le_test_send_notify_clears_headers() {
 #contact was updated but the ca conf kept the old CA_EMAIL (issue 4673)
 le_test_update_account_email() {
   lehome="$DEFAULT_HOME"
+  if [ "$NO_ACCOUNT_UPDATE" ]; then
+    _info "Skipped by NO_ACCOUNT_UPDATE: the CA does not support account changes"
+    __CASE_SKIPPED="1"
+    return 0
+  fi
 
   _assertcmd "$lehome/$PROJECT_ENTRY --register-account --server \"$TEST_ACME_Server\"" || return
   _uae_mail="letest-uae@acme.sh"
@@ -4972,6 +4977,11 @@ _aep_cleanup() {
 
 le_test_account_email_precedence() {
   lehome="$DEFAULT_HOME"
+  if [ "$NO_ACCOUNT_UPDATE" ]; then
+    _info "Skipped by NO_ACCOUNT_UPDATE: the CA does not support account changes"
+    __CASE_SKIPPED="1"
+    return 0
+  fi
   _aep_conf="$lehome/account.conf"
   _aep_global="letest-global@acme.sh"
   _aep_cli="letest-cli@acme.sh"
