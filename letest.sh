@@ -3049,33 +3049,27 @@ le_test_mldsa_domain_key() {
     _mdk_key_pub="$(openssl pkey -in "$_mdk_key" -pubout)" || return
     _mdk_csr_pub="$(openssl req -in "$_mdk_csr" -pubkey -noout -config /dev/null)" || return
     _assertText "$_mdk_key_pub" "$_mdk_csr_pub" || return
-    _mdk_csr_text="$(openssl req -in "$_mdk_csr" -noout -text -config /dev/null)" || return
-    _mdk_csr_type="$(printf '%s\n' "$_mdk_csr_text" | sed -n 's/^ *Public Key Algorithm: //p')"
+    _csr_text_file "$_mdk_csr" "$_mdk_path.txt" || return
+    _mdk_csr_type="$(sed -n 's/^ *Public Key Algorithm: //p' "$_mdk_path.txt")"
     _assertText "ML-DSA-$_mdk_bits" "$_mdk_csr_type" || return
     _assertText "$_mdk_type" "$("$lehome/$PROJECT_ENTRY" _readKeyLengthFromCSR "$_mdk_csr")" || return
-    case "$_mdk_csr_text" in
-      *"X509v3 Extended Key Usage:"*"TLS Web Server Authentication, TLS Web Client Authentication"*) ;;
-      *)
-        __fail "A default ML-DSA CSR must carry serverAuth,clientAuth like an EC CSR."
-        return 1
-        ;;
-    esac
+    if ! _csr_eku_has "$_mdk_path.txt" "TLS Web Server Authentication, TLS Web Client Authentication"; then
+      __fail "A default ML-DSA CSR must carry serverAuth,clientAuth like an EC CSR."
+      return 1
+    fi
   done
 
   "$lehome/$PROJECT_ENTRY" --home "$_mdk_home" --config-home "$_mdk_home" \
     --create-csr --domain "$_mdk_domain" --keylength "$_mdk_type" --extended-key-usage serverAuth || return
-  _mdk_csr_text="$(openssl req -in "$_mdk_csr" -noout -text -config /dev/null)" || return
-  case "$_mdk_csr_text" in
-    *"X509v3 Extended Key Usage:"*"TLS Web Client Authentication"*)
-      __fail "The ML-DSA CSR unexpectedly includes clientAuth."
-      return 1
-      ;;
-    *"X509v3 Extended Key Usage:"*"TLS Web Server Authentication"*) ;;
-    *)
-      __fail "The ML-DSA CSR must preserve an explicitly requested Extended Key Usage."
-      return 1
-      ;;
-  esac
+  _csr_text_file "$_mdk_csr" "$_mdk_path.txt" || return
+  if _csr_eku_has "$_mdk_path.txt" "TLS Web Client Authentication"; then
+    __fail "The ML-DSA CSR unexpectedly includes clientAuth."
+    return 1
+  fi
+  if ! _csr_eku_has "$_mdk_path.txt" "TLS Web Server Authentication"; then
+    __fail "The ML-DSA CSR must preserve an explicitly requested Extended Key Usage."
+    return 1
+  fi
 
   _mdk_saved_csr="$(openssl dgst -sha256 <"$_mdk_csr")" || return
   if "$lehome/$PROJECT_ENTRY" --home "$_mdk_home" --config-home "$_mdk_home" \
@@ -3142,14 +3136,25 @@ le_test_mldsa_domain_key() {
     printf '%s\n' acme-test | _createcsr ec384.example.invalid "" \
       "$_mdk_ec_key" "$_mdk_ec_csr" "$_mdk_home/ec384.csr.conf"
   ) || return
-  _mdk_ec_text="$(openssl req -in "$_mdk_ec_csr" -noout -text -config /dev/null)" || return
-  case "$_mdk_ec_text" in
-    *"X509v3 Extended Key Usage:"*"TLS Web Server Authentication, TLS Web Client Authentication"*) ;;
-    *)
-      __fail "The default EC CSR must keep serverAuth and clientAuth."
-      return 1
-      ;;
-  esac
+  _csr_text_file "$_mdk_ec_csr" "$_mdk_ec_csr.txt" || return
+  if ! _csr_eku_has "$_mdk_ec_csr.txt" "TLS Web Server Authentication, TLS Web Client Authentication"; then
+    __fail "The default EC CSR must keep serverAuth and clientAuth."
+    return 1
+  fi
+}
+
+#csr textfile
+#Writes the text dump of a CSR to a file. An ML-DSA-87 dump is ~25 KB, and
+#ksh93 (illumos /bin/sh) sometimes lost part of it in a $(...) capture.
+_csr_text_file() {
+  openssl req -in "$1" -noout -text -config /dev/null >"$2"
+}
+
+#textfile text
+#True if text appears in or after the Extended Key Usage header of a CSR
+#text dump.
+_csr_eku_has() {
+  sed -n '/X509v3 Extended Key Usage:/,$p' "$1" | grep "$2" >/dev/null
 }
 #_createcsr: empty EKU -> serverAuth,clientAuth for every key type,
 #"$NO_VALUE" -> no extendedKeyUsage extension (DigiCert MTC sandbox),
@@ -3187,13 +3192,15 @@ le_test_createcsr_eku() {
         fi
         _createcsr eku.example.invalid "" "$_cce_key" "$_cce_csr" "$_cce_home/$_cce_type-$_cce_case.conf" "" "$_cce_eku"
       ) || return
-      _cce_text="$(openssl req -in "$_cce_csr" -noout -text -config /dev/null)" || return
+      _csr_text_file "$_cce_csr" "$_cce_csr.txt" || return
       _cce_got="none"
-      case "$_cce_text" in
-        *"TLS Web Server Authentication, TLS Web Client Authentication"*) _cce_got="default" ;;
-        *"X509v3 Extended Key Usage:"*"TLS Web Client Authentication"*) _cce_got="explicit" ;;
-        *"X509v3 Extended Key Usage:"*) _cce_got="other" ;;
-      esac
+      if grep "TLS Web Server Authentication, TLS Web Client Authentication" "$_cce_csr.txt" >/dev/null; then
+        _cce_got="default"
+      elif _csr_eku_has "$_cce_csr.txt" "TLS Web Client Authentication"; then
+        _cce_got="explicit"
+      elif grep "X509v3 Extended Key Usage:" "$_cce_csr.txt" >/dev/null; then
+        _cce_got="other"
+      fi
       _assertText "$_cce_case" "$_cce_got" || return
     done
   done
