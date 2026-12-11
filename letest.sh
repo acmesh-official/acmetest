@@ -572,7 +572,7 @@ fi
 
 if [ "$TEST_IDN" ] ; then
   if [ -z "$TestingIDNDomain" ] ; then
-    TestingIDNDomain="中$TestingDomain"
+    TestingIDNDomain="$(printf '\344\270\255')$TestingDomain"
   fi
 fi
 
@@ -2808,6 +2808,526 @@ le_test_shell() {
   _errobj968="$(echo "$_errjson968" | $lehome/$PROJECT_ENTRY _egrep_o '"error":[{][^}]*')"
   _errdetail968="$(echo "$_errobj968" | $lehome/$PROJECT_ENTRY _egrep_o '"detail": *"[^"]*' | cut -d '"' -f 4)"
   _assertText "Incorrect TXT record" "$_errdetail968"  ||  return
+}
+
+le_test_default_account_key_type() {
+  lehome="$DEFAULT_HOME"
+  if ! grep '^DEFAULT_ACCOUNT_KEY_LENGTH=ec-384$' "$lehome/$PROJECT_ENTRY" >/dev/null; then
+    _info "Skipped, this acme.sh branch does not default to ec-384 account keys"
+    __CASE_SKIPPED="1"
+    return 0
+  fi
+  _dak_home="$(_kl_tmphome)"
+  if [ -z "$_dak_home" ]; then
+    __fail "Cannot create a temp dir."
+    return 1
+  fi
+
+  _dak_ca="https://ca.invalid/directory"
+
+  for _dak_case in default explicit; do
+    _dak_cfg="$_dak_home/$_dak_case"
+    mkdir -p "$_dak_cfg" || return 1
+    _dak_expected=secp384r1
+    set --
+    if [ "$_dak_case" = explicit ]; then
+      _dak_expected=secp521r1
+      set -- --accountkeylength ec-521
+    fi
+    if ! CA_HOME="" CA_CONF="" ACCOUNT_CONF_PATH="" ACCOUNT_KEY_PATH="" ACME_OPENSSL_BIN=openssl \
+      "$lehome/$PROJECT_ENTRY" --create-account-key --home "$_dak_cfg" --config-home "$_dak_cfg" \
+      --server "$_dak_ca" "$@"; then
+      __fail "Could not create the $_dak_case account key."
+      return 1
+    fi
+    _dak_key="$_dak_cfg/ca/ca.invalid/directory/account.key"
+    _dak_type="$(openssl pkey -in "$_dak_key" -pubout | openssl asn1parse | sed -n 's/^.*prim: OBJECT *://p' | sed -n '$p')"
+    _assertText "$_dak_expected" "$_dak_type" || return
+  done
+
+  #An existing P-521 key remains in use when the option is omitted.
+  _dak_existing="$(openssl dgst -sha256 <"$_dak_key")" || return 1
+  CA_HOME="" CA_CONF="" ACCOUNT_CONF_PATH="" ACCOUNT_KEY_PATH="" ACME_OPENSSL_BIN=openssl \
+    "$lehome/$PROJECT_ENTRY" --create-account-key --home "$_dak_cfg" --config-home "$_dak_cfg" \
+    --server "$_dak_ca" || return 1
+  _assertText "$_dak_existing" "$(openssl dgst -sha256 <"$_dak_key")"
+}
+
+le_test_mldsa_account_key() {
+  lehome="$DEFAULT_HOME"
+  if ! "$lehome/$PROJECT_ENTRY" --help | grep 'mldsa-44' >/dev/null; then
+    _info "Skipped, acme.sh does not support ML-DSA account keys in this branch"
+    __CASE_SKIPPED="1"
+    return 0
+  fi
+  if ! openssl genpkey -algorithm ML-DSA-44 >/dev/null 2>&1; then
+    _info "Skipped, OpenSSL does not support ML-DSA"
+    __CASE_SKIPPED="1"
+    return 0
+  fi
+  _mak_home="$(_kl_tmphome)"
+  if [ -z "$_mak_home" ]; then
+    __fail "Cannot create a temp dir."
+    return 1
+  fi
+  _mak_ca="https://ca.invalid/directory"
+  _mak_message="$_mak_home/jws-input"
+  _mak_spki="$_mak_home/spki.der"
+  _mak_signature="$_mak_home/signature"
+
+  for _mak_bits in 44 65 87; do
+    # RFC 9964 sec 5, Table 1: public key and signature sizes in bytes.
+    case "$_mak_bits" in
+      44) _mak_pub_len=1312; _mak_sig_len=2420 ;;
+      65) _mak_pub_len=1952; _mak_sig_len=3309 ;;
+      87) _mak_pub_len=2592; _mak_sig_len=4627 ;;
+    esac
+    _mak_alg="ML-DSA-$_mak_bits"
+    _mak_cfg="$_mak_home/account-$_mak_bits"
+    mkdir -p "$_mak_cfg" || return 1
+    _mak_key="$_mak_cfg/ML-DSA account.key"
+    if ! CA_HOME="" CA_CONF="" ACCOUNT_CONF_PATH="" ACCOUNT_KEY_PATH="" ACME_OPENSSL_BIN=openssl \
+      "$lehome/$PROJECT_ENTRY" --create-account-key --accountkeylength "mldsa-$_mak_bits" \
+      --home "$_mak_cfg" --config-home "$_mak_cfg" --server "$_mak_ca"; then
+      __fail "Could not create $_mak_alg account key."
+      return 1
+    fi
+    mv "$_mak_cfg/ca/ca.invalid/directory/account.key" "$_mak_key" || return 1
+
+    openssl pkey -in "$_mak_key" -pubout -outform DER -out "$_mak_spki" || return 1
+    _mak_pub="$( (tail -c "$_mak_pub_len" "$_mak_spki" 2>/dev/null || tail -"$_mak_pub_len"c "$_mak_spki") | _base64 "" | tr '/+' '_-' | tr -d '=')"
+    _mak_header="$(
+      set -- :
+      . "$lehome/$PROJECT_ENTRY" >/dev/null 2>&1
+      _calcjwk "$_mak_key" >/dev/null || exit 1
+      printf '%s\n' "$JWK_HEADER" | tr -d ' '
+    )"
+    _mak_expected='{"alg":"'"$_mak_alg"'","jwk":{"alg":"'"$_mak_alg"'","kty":"AKP","pub":"'"$_mak_pub"'"}}'
+    if [ -z "$_mak_pub" ] || [ "$_mak_header" != "$_mak_expected" ]; then
+      __fail "Incorrect $_mak_alg JWS header or public JWK."
+      return 1
+    fi
+
+    _mak_protected="$(printf '{"alg":"%s"}' "$_mak_alg" | _base64 "" | tr '/+' '_-' | tr -d '=')"
+    printf '%s.' "$_mak_protected" >"$_mak_message" || return 1
+    _mak_signed="$(printf '%s.' "$_mak_protected" | "$lehome/$PROJECT_ENTRY" _sign "$_mak_key" sha256)" || return 1
+    printf '%s' "$_mak_signed" | openssl base64 -d -A >"$_mak_signature" || return 1
+    _assertText "$_mak_sig_len" "$(wc -c <"$_mak_signature" | tr -d ' ')" || return
+    openssl pkeyutl -verify -rawin -inkey "$_mak_key" -in "$_mak_message" -sigfile "$_mak_signature" || return 1
+  done
+
+  _mak_shared_key="$_mak_home/shared.key"
+  "$lehome/$PROJECT_ENTRY" _createkey mldsa-44 "$_mak_shared_key" || return 1
+  _mak_shared_alg="$(openssl pkey -in "$_mak_shared_key" -pubout | openssl asn1parse | sed -n 's/^.*prim: OBJECT *://p')"
+  _assertText ML-DSA-44 "$_mak_shared_alg" || return
+
+  # A replaced key keeps the mode of the old key file.
+  chmod 640 "$_mak_shared_key" || return 1
+  "$lehome/$PROJECT_ENTRY" _createkey mldsa-65 "$_mak_shared_key" || return 1
+  _mak_shared_alg="$(openssl pkey -in "$_mak_shared_key" -pubout | openssl asn1parse | sed -n 's/^.*prim: OBJECT *://p')"
+  _assertText ML-DSA-65 "$_mak_shared_alg" || return
+  _assertText "$_mak_shared_key" "$(find "$_mak_shared_key" -perm 640 -print)" || return
+
+  # Signing still works when the external mktemp command is unavailable.
+  _mak_tmp="$_mak_home/sign-tmp"
+  mkdir -p "$_mak_tmp" || return 1
+  if ! _mak_signed="$(
+    set -- :
+    . "$lehome/$PROJECT_ENTRY" >/dev/null 2>&1
+    _mktemp_secure() { return 1; }
+    TMPDIR="$_mak_tmp" _sign "$_mak_key" sha256 <"$_mak_message"
+  )"; then
+    __fail "Could not sign an ML-DSA request without mktemp."
+    return 1
+  fi
+  printf '%s' "$_mak_signed" | openssl base64 -d -A >"$_mak_signature" || return 1
+  openssl pkeyutl -verify -rawin -inkey "$_mak_key" -in "$_mak_message" -sigfile "$_mak_signature" || return 1
+  _assertText '' "$(find "$_mak_tmp" -type f -print)" || return
+
+  # A failed PEM write must leave the destination and its directory intact.
+  _mak_write_dir="$_mak_home/write-failure"
+  mkdir -p "$_mak_write_dir" || return 1
+  _mak_existing="$_mak_write_dir/existing.key"
+  printf '%s\n' 'original key' >"$_mak_existing" || return 1
+  (
+    set -- :
+    . "$lehome/$PROJECT_ENTRY" >/dev/null 2>&1
+    printf() {
+      case "${2-}" in
+        '-----BEGIN PRIVATE KEY-----'*)
+          command printf '%s\n' 'partial key'
+          return 1
+          ;;
+      esac
+      command printf "$@"
+    }
+    if _createkey mldsa-44 "$_mak_write_dir/new.key" >/dev/null 2>&1 ||
+      _createkey mldsa-44 "$_mak_existing" >/dev/null 2>&1; then
+      __fail "Unexpected success after a partial key write."
+      exit 1
+    fi
+  ) || return 1
+  _assertText 'original key' "$(cat "$_mak_existing")" || return
+  _assertText "$_mak_existing" "$(find "$_mak_write_dir" -type f -print)" || return
+
+  #POSIX mv treats a destination directory as a container.
+  (
+    set -- :
+    . "$lehome/$PROJECT_ENTRY" >/dev/null 2>&1
+    mv() {
+      mkdir "$_mak_write_dir/new.key" || return 1
+      command mv "$@"
+    }
+    if _createkey mldsa-44 "$_mak_write_dir/new.key" >/dev/null 2>&1; then
+      __fail "Unexpected success after the key path became a directory."
+      exit 1
+    fi
+  ) || return 1
+  _assertText '' "$(find "$_mak_write_dir/new.key" -type f -print)" || return
+
+  # RFC 9964 Appendix A.1 uses a 32-byte all-zero ML-DSA-44 seed.
+  # This PKCS#8 fixture stores that seed using RFC 9881 sec 6.
+  _mak_key="$_mak_home/ML-DSA account.key"
+  printf '%s\n' '-----BEGIN PRIVATE KEY-----' \
+    'MDQCAQAwCwYJYIZIAWUDBAMRBCKAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' \
+    'AAAAAAAA' '-----END PRIVATE KEY-----' >"$_mak_key" || return 1
+  _mak_thumbprint="$(
+    set -- :
+    . "$lehome/$PROJECT_ENTRY" >/dev/null 2>&1
+    _calcjwk "$_mak_key" >/dev/null || exit 1
+    __calc_account_thumbprint
+  )"
+  _assertText 'T4xl70S7MT6Zeq6r9V9fPJGVn76wfnXJ21-gyo0Gu6o' "$_mak_thumbprint"
+}
+
+le_test_mldsa_domain_key() {
+  lehome="$DEFAULT_HOME"
+  if ! "$lehome/$PROJECT_ENTRY" --help | grep 'mldsa-44' >/dev/null; then
+    _info "Skipped, acme.sh does not support ML-DSA in this branch"
+    __CASE_SKIPPED="1"
+    return 0
+  fi
+  if ! openssl genpkey -algorithm ML-DSA-44 >/dev/null 2>&1; then
+    _info "Skipped, OpenSSL does not support ML-DSA"
+    __CASE_SKIPPED="1"
+    return 0
+  fi
+  _mdk_home="$(_kl_tmphome)"
+  if [ -z "$_mdk_home" ]; then
+    __fail "Cannot create a temp dir."
+    return 1
+  fi
+
+  for _mdk_bits in 44 65 87; do
+    _mdk_domain="mldsa-$_mdk_bits.example.invalid"
+    _mdk_type="mldsa-$_mdk_bits"
+    _mdk_path="$_mdk_home/${_mdk_domain}_mldsa/$_mdk_domain"
+    _mdk_key="$_mdk_path.key"
+    _mdk_csr="$_mdk_path.csr"
+    "$lehome/$PROJECT_ENTRY" --home "$_mdk_home" --config-home "$_mdk_home" \
+      --create-domain-key --domain "$_mdk_domain" --keylength "$_mdk_type" || return
+    if [ ! -s "$_mdk_key" ]; then
+      __fail "Missing domain key in ML-DSA directory: $_mdk_key"
+      return 1
+    fi
+    "$lehome/$PROJECT_ENTRY" --home "$_mdk_home" --config-home "$_mdk_home" \
+      --create-csr --domain "$_mdk_domain" --mldsa || return
+
+    openssl req -in "$_mdk_csr" -noout -verify -config /dev/null || return
+    "$lehome/$PROJECT_ENTRY" --home "$_mdk_home" --config-home "$_mdk_home" \
+      --create-csr --domain "$_mdk_domain" --keylength "$_mdk_type" || return
+    _mdk_saved_type="$(sed -n "s/^Le_Keylength='\([^']*\)'$/\1/p" "$_mdk_path.conf")" || return
+    _assertText "$_mdk_type" "$_mdk_saved_type" || return
+    openssl req -in "$_mdk_csr" -noout -verify -config /dev/null || return
+    _mdk_key_pub="$(openssl pkey -in "$_mdk_key" -pubout)" || return
+    _mdk_csr_pub="$(openssl req -in "$_mdk_csr" -pubkey -noout -config /dev/null)" || return
+    _assertText "$_mdk_key_pub" "$_mdk_csr_pub" || return
+    _mdk_csr_text="$(openssl req -in "$_mdk_csr" -noout -text -config /dev/null)" || return
+    _mdk_csr_type="$(printf '%s\n' "$_mdk_csr_text" | sed -n 's/^ *Public Key Algorithm: //p')"
+    _assertText "ML-DSA-$_mdk_bits" "$_mdk_csr_type" || return
+    _assertText "$_mdk_type" "$("$lehome/$PROJECT_ENTRY" _readKeyLengthFromCSR "$_mdk_csr")" || return
+    case "$_mdk_csr_text" in
+      *"X509v3 Extended Key Usage:"*"TLS Web Server Authentication, TLS Web Client Authentication"*) ;;
+      *)
+        __fail "A default ML-DSA CSR must carry serverAuth,clientAuth like an EC CSR."
+        return 1
+        ;;
+    esac
+  done
+
+  "$lehome/$PROJECT_ENTRY" --home "$_mdk_home" --config-home "$_mdk_home" \
+    --create-csr --domain "$_mdk_domain" --keylength "$_mdk_type" --extended-key-usage serverAuth || return
+  _mdk_csr_text="$(openssl req -in "$_mdk_csr" -noout -text -config /dev/null)" || return
+  case "$_mdk_csr_text" in
+    *"X509v3 Extended Key Usage:"*"TLS Web Client Authentication"*)
+      __fail "The ML-DSA CSR unexpectedly includes clientAuth."
+      return 1
+      ;;
+    *"X509v3 Extended Key Usage:"*"TLS Web Server Authentication"*) ;;
+    *)
+      __fail "The ML-DSA CSR must preserve an explicitly requested Extended Key Usage."
+      return 1
+      ;;
+  esac
+
+  _mdk_saved_csr="$(openssl dgst -sha256 <"$_mdk_csr")" || return
+  if "$lehome/$PROJECT_ENTRY" --home "$_mdk_home" --config-home "$_mdk_home" \
+    --create-csr --domain "$_mdk_domain" --keylength mldsa-44; then
+    __fail "Unexpectedly accepted ML-DSA-44 for an existing ML-DSA-87 domain key."
+    return 1
+  fi
+  _assertText "$_mdk_saved_csr" "$(openssl dgst -sha256 <"$_mdk_csr")" || return
+
+  if "$lehome/$PROJECT_ENTRY" --home "$_mdk_home" --config-home "$_mdk_home" \
+    --create-csr --domain "$_mdk_domain" --ecc; then
+    __fail "--ecc selected an ML-DSA key before an EC key existed."
+    return 1
+  fi
+  "$lehome/$PROJECT_ENTRY" --home "$_mdk_home" --config-home "$_mdk_home" \
+    --create-domain-key --domain "$_mdk_domain" --keylength ec-384 || return
+  "$lehome/$PROJECT_ENTRY" --home "$_mdk_home" --config-home "$_mdk_home" \
+    --create-csr --domain "$_mdk_domain" --ecc || return
+  _mdk_ecc_path="$_mdk_home/${_mdk_domain}_ecc/$_mdk_domain"
+  _mdk_ecc_key_pub="$(openssl pkey -in "$_mdk_ecc_path.key" -pubout)" || return
+  _mdk_ecc_csr_pub="$(openssl req -in "$_mdk_ecc_path.csr" -pubkey -noout -config /dev/null)" || return
+  _assertText "$_mdk_ecc_key_pub" "$_mdk_ecc_csr_pub" || return
+  _assertText secp384r1 "$("$lehome/$PROJECT_ENTRY" _readKeyLengthFromCSR "$_mdk_ecc_path.csr")" || return
+  _assertText "$_mdk_saved_csr" "$(openssl dgst -sha256 <"$_mdk_csr")" || return
+
+  _mdk_info="$("$lehome/$PROJECT_ENTRY" --home "$_mdk_home" --config-home "$_mdk_home" \
+    --info --domain "$_mdk_domain" --mldsa)" || return
+  _assertText "$_mdk_path.conf" "$(printf '%s\n' "$_mdk_info" | sed -n 's/^DOMAIN_CONF=//p')" || return
+  _assertText "$_mdk_type" "$(printf '%s\n' "$_mdk_info" | sed -n 's/^Le_Keylength=//p')" || return
+  _mdk_info="$("$lehome/$PROJECT_ENTRY" --home "$_mdk_home" --config-home "$_mdk_home" \
+    --info --domain "$_mdk_domain" --ecc)" || return
+  _assertText "$_mdk_ecc_path.conf" "$(printf '%s\n' "$_mdk_info" | sed -n 's/^DOMAIN_CONF=//p')" || return
+  _assertText ec-384 "$(printf '%s\n' "$_mdk_info" | sed -n 's/^Le_Keylength=//p')" || return
+
+  _mdk_bad_domain="mldsa-66.example.invalid"
+  if "$lehome/$PROJECT_ENTRY" --home "$_mdk_home" --config-home "$_mdk_home" \
+    --create-domain-key --domain "$_mdk_bad_domain" --keylength mldsa-66; then
+    __fail "Unexpectedly accepted an unknown ML-DSA domain key type."
+    return 1
+  fi
+  _assertText "" "$(find "$_mdk_home" -name "$_mdk_bad_domain.key" -print)" || return
+
+  #The key algorithm probe must leave the one passphrase line for openssl req.
+  _mdk_ec_key="$_mdk_home/ec384.key"
+  _mdk_ec_csr="$_mdk_home/ec384.csr"
+  openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:secp384r1 \
+    -aes-128-cbc -pass pass:acme-test -out "$_mdk_ec_key" || return
+  (
+    set -- :
+    . "$lehome/$PROJECT_ENTRY" >/dev/null 2>&1
+    ACME_OPENSSL_BIN=openssl
+    #Force the passphrase source in case OpenSSL can open a terminal.
+    openssl() {
+      case "$1" in
+        pkey | req)
+          case " $* " in
+            *" -passin "*) ;;
+            *) set -- "$@" -passin stdin ;;
+          esac
+          ;;
+      esac
+      command openssl "$@"
+    }
+    printf '%s\n' acme-test | _createcsr ec384.example.invalid "" \
+      "$_mdk_ec_key" "$_mdk_ec_csr" "$_mdk_home/ec384.csr.conf"
+  ) || return
+  _mdk_ec_text="$(openssl req -in "$_mdk_ec_csr" -noout -text -config /dev/null)" || return
+  case "$_mdk_ec_text" in
+    *"X509v3 Extended Key Usage:"*"TLS Web Server Authentication, TLS Web Client Authentication"*) ;;
+    *)
+      __fail "The default EC CSR must keep serverAuth and clientAuth."
+      return 1
+      ;;
+  esac
+}
+#_createcsr: empty EKU -> serverAuth,clientAuth for every key type,
+#"$NO_VALUE" -> no extendedKeyUsage extension (DigiCert MTC sandbox),
+#anything else -> written as given.
+le_test_createcsr_eku() {
+  lehome="$DEFAULT_HOME"
+  _cce_home="$(_kl_tmphome)"
+  if [ -z "$_cce_home" ]; then
+    __fail "Cannot create a temp dir."
+    return 1
+  fi
+  _cce_types="ec"
+  if openssl genpkey -algorithm ML-DSA-44 >/dev/null 2>&1 && "$lehome/$PROJECT_ENTRY" --help | grep 'mldsa-44' >/dev/null; then
+    _cce_types="ec mldsa"
+  fi
+  for _cce_type in $_cce_types; do
+    _cce_key="$_cce_home/$_cce_type.key"
+    if [ "$_cce_type" = "ec" ]; then
+      openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:secp384r1 -out "$_cce_key" || return
+    else
+      openssl genpkey -algorithm ML-DSA-44 -out "$_cce_key" || return
+    fi
+    for _cce_case in default none explicit; do
+      _cce_csr="$_cce_home/$_cce_type-$_cce_case.csr"
+      _cce_eku=""
+      if [ "$_cce_case" = "explicit" ]; then
+        _cce_eku="clientAuth"
+      fi
+      (
+        set -- :
+        . "$lehome/$PROJECT_ENTRY" >/dev/null 2>&1
+        ACME_OPENSSL_BIN=openssl
+        if [ "$_cce_case" = "none" ]; then
+          _cce_eku="$NO_VALUE"
+        fi
+        _createcsr eku.example.invalid "" "$_cce_key" "$_cce_csr" "$_cce_home/$_cce_type-$_cce_case.conf" "" "$_cce_eku"
+      ) || return
+      _cce_text="$(openssl req -in "$_cce_csr" -noout -text -config /dev/null)" || return
+      _cce_got="none"
+      case "$_cce_text" in
+        *"TLS Web Server Authentication, TLS Web Client Authentication"*) _cce_got="default" ;;
+        *"X509v3 Extended Key Usage:"*"TLS Web Client Authentication"*) _cce_got="explicit" ;;
+        *"X509v3 Extended Key Usage:"*) _cce_got="other" ;;
+      esac
+      _assertText "$_cce_case" "$_cce_got" || return
+    done
+  done
+}
+
+le_test_mldsa_list_and_renew() {
+  lehome="$DEFAULT_HOME"
+  if ! "$lehome/$PROJECT_ENTRY" --help | grep 'mldsa-44' >/dev/null; then
+    _info "Skipped, acme.sh does not support ML-DSA in this branch"
+    __CASE_SKIPPED="1"
+    return 0
+  fi
+  _mlr_home="$(_kl_tmphome)"
+  if [ -z "$_mlr_home" ]; then
+    __fail "Cannot create a temp dir."
+    return 1
+  fi
+  _mlr_domain="same-cert.example.invalid"
+  _kl_fake_domain "$_mlr_home" "$_mlr_domain" "_ecc" ec-384 "" key || return
+  _kl_fake_domain "$_mlr_home" "$_mlr_domain" "_mldsa" mldsa-65 "" key || return
+
+  _mlr_list="$("$lehome/$PROJECT_ENTRY" --home "$_mlr_home" --config-home "$_mlr_home" --list --listraw)" || return
+  _assertText "$(printf '%s\n' "$_mlr_domain|\"ec-384\"" "$_mlr_domain|\"mldsa-65\"")" \
+    "$(printf '%s\n' "$_mlr_list" | sed '1d' | cut -d '|' -f 1,2)" || return
+
+  (
+    set -- :
+    . "$lehome/$PROJECT_ENTRY" >/dev/null 2>&1
+    LE_WORKING_DIR="$_mlr_home"
+    LE_CONFIG_HOME="$_mlr_home"
+    CERT_HOME="$_mlr_home"
+    NO_ARI=1
+    FORCE=1
+    _send_notify() { return 0; }
+    issue() { printf '%s|%s|%s\n' "$2" "$4" "${DOMAIN_PATH##*/}" >>"$_mlr_home/issued.log"; }
+    renewAll >/dev/null 2>&1
+  ) || return
+  _assertText "$(printf '%s\n' "$_mlr_domain|ec-384|${_mlr_domain}_ecc" "$_mlr_domain|mldsa-65|${_mlr_domain}_mldsa")" \
+    "$(cat "$_mlr_home/issued.log")" || return
+
+  # Without a key selector the ECC cert wins over the ML-DSA cert, and an
+  # ML-DSA cert is used only when the domain has no RSA or ECC cert.
+  _mlr_info="$("$lehome/$PROJECT_ENTRY" --home "$_mlr_home" --config-home "$_mlr_home" \
+    --info --domain "$_mlr_domain")" || return
+  _assertText "$_mlr_home/${_mlr_domain}_ecc/$_mlr_domain.conf" \
+    "$(printf '%s\n' "$_mlr_info" | sed -n 's/^DOMAIN_CONF=//p')" || return
+  _mlr_only="only-mldsa.example.invalid"
+  _kl_fake_domain "$_mlr_home" "$_mlr_only" "_mldsa" mldsa-44 "" key || return
+  _mlr_info="$("$lehome/$PROJECT_ENTRY" --home "$_mlr_home" --config-home "$_mlr_home" \
+    --info --domain "$_mlr_only")" || return
+  _assertText "$_mlr_home/${_mlr_only}_mldsa/$_mlr_only.conf" \
+    "$(printf '%s\n' "$_mlr_info" | sed -n 's/^DOMAIN_CONF=//p')" || return
+  _assertText mldsa-44 "$(printf '%s\n' "$_mlr_info" | sed -n 's/^Le_Keylength=//p')"
+}
+
+le_test_digicert_sandbox_mldsa() {
+  if [ "$TEST_DIGICERT_SANDBOX" != "1" ]; then
+    _info "Skipped, set TEST_DIGICERT_SANDBOX=1 to test DigiCert sandbox issuance"
+    __CASE_SKIPPED="1"
+    return 0
+  fi
+  if [ -z "$TestingDomain" ]; then
+    __fail "DigiCert sandbox issuance needs TestingDomain."
+    return 1
+  fi
+  if ! openssl genpkey -algorithm ML-DSA-44 >/dev/null 2>&1; then
+    __fail "DigiCert sandbox issuance needs OpenSSL with ML-DSA support."
+    return 1
+  fi
+
+  umask 077
+  _dsm_home="$(_kl_tmphome)"
+  if [ -z "$_dsm_home" ]; then
+    __fail "Cannot create a temp dir for DigiCert sandbox issuance."
+    return 1
+  fi
+
+  for _dsm_variant in 44 65 87; do
+    _dsm_cert="$_dsm_home/mldsa-$_dsm_variant.pem"
+    _dsm_key="$_dsm_home/mldsa-$_dsm_variant.key"
+    "$DEFAULT_HOME/$PROJECT_ENTRY" --issue --server https://acme.mtc.digicert.dev/directory \
+      --home "$_dsm_home" --config-home "$_dsm_home" --cert-home "$_dsm_home/certs-$_dsm_variant" \
+      --standalone --httpport "${TEST_DIGICERT_HTTP_PORT:-80}" --domain "$TestingDomain" \
+      --accountkeylength ec-384 --keylength "mldsa-$_dsm_variant" \
+      --cert-file "$_dsm_cert" --key-file "$_dsm_key" || return
+
+    _dsm_host="$(openssl x509 -in "$_dsm_cert" -noout -checkhost "$TestingDomain")" || return
+    _assertText "Hostname $TestingDomain does match certificate" "$_dsm_host" || return
+    _dsm_cert_pub="$(openssl x509 -in "$_dsm_cert" -pubkey -noout)" || return
+    _dsm_key_pub="$(openssl pkey -in "$_dsm_key" -pubout)" || return
+    _assertText "$_dsm_key_pub" "$_dsm_cert_pub" || return
+    if ! printf '%s\n' "$_dsm_cert_pub" | openssl asn1parse -inform PEM | grep ":ML-DSA-$_dsm_variant\$" >/dev/null; then
+      __fail "Expected an ML-DSA-$_dsm_variant certificate from DigiCert sandbox."
+      return 1
+    fi
+    _dsm_conf="$_dsm_home/certs-$_dsm_variant/${TestingDomain}_mldsa/$TestingDomain.conf"
+    _dsm_saved_type="$(sed -n "s/^Le_Keylength='\([^']*\)'$/\1/p" "$_dsm_conf")" || return
+    _assertText "mldsa-$_dsm_variant" "$_dsm_saved_type" || return
+    _info "Verified DigiCert sandbox certificate for ML-DSA-$_dsm_variant"
+  done
+}
+
+le_test_mldsa_account_key_errors() {
+  lehome="$DEFAULT_HOME"
+  if ! "$lehome/$PROJECT_ENTRY" --help | grep 'mldsa-44' >/dev/null; then
+    _info "Skipped, acme.sh does not support ML-DSA account keys in this branch"
+    __CASE_SKIPPED="1"
+    return 0
+  fi
+  _make_home="$(_kl_tmphome)"
+  if [ -z "$_make_home" ]; then
+    __fail "Cannot create a temp dir."
+    return 1
+  fi
+  _make_ca="https://ca.invalid/directory"
+
+  if _make_error="$("$lehome/$PROJECT_ENTRY" --create-account-key --accountkeylength mldsa-66 \
+    --home "$_make_home" --config-home "$_make_home" --server "$_make_ca" 2>&1)"; then
+    __fail "Unexpectedly accepted an unknown ML-DSA parameter set."
+    return 1
+  fi
+  case "$_make_error" in
+    *--accountkeylength*mldsa-66*) ;;
+    *) __fail "Missing account key type error: $_make_error"; return 1 ;;
+  esac
+  _assertText '' "$(find "$_make_home" -name 'account.key' -print)" || return
+
+  printf '%s\n' '#!/usr/bin/env sh' 'exit 1' >"$_make_home/openssl" || return 1
+  chmod 700 "$_make_home/openssl" || return 1
+  if _make_error="$(CA_HOME="" CA_CONF="" ACCOUNT_CONF_PATH="" ACCOUNT_KEY_PATH="" \
+    "$lehome/$PROJECT_ENTRY" --create-account-key --accountkeylength mldsa-44 \
+    --home "$_make_home" --config-home "$_make_home" --server "$_make_ca" \
+    --openssl-bin "$_make_home/openssl" 2>&1)"; then
+    __fail "Unexpectedly created an ML-DSA key without OpenSSL support."
+    return 1
+  fi
+  case "$_make_error" in
+    *ML-DSA-44*OpenSSL*) ;;
+    *) __fail "Missing ML-DSA capability error: $_make_error"; return 1 ;;
+  esac
+  _assertText '' "$(find "$_make_home" -name 'account.key' -print)"
 }
 
 #ec-256 and the P-256 curve names openssl takes are no longer recommended
