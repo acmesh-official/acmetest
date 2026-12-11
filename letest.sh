@@ -3266,22 +3266,23 @@ le_test_revoke_no_endpoint() {
   _rne_d="revoke.example.invalid"
   _kl_fake_domain "$_rne_home" "$_rne_d" "" 2048 "" cer || return
   printf '%s\n' '-----BEGIN CERTIFICATE-----' 'AAAA' '-----END CERTIFICATE-----' >"$_rne_home/$_rne_d/$_rne_d.cer" || return 1
-  _rne_out="$(
-    (
-      set -- :
-      . "$lehome/$PROJECT_ENTRY" >/dev/null 2>&1
-      LE_WORKING_DIR="$_rne_home"
-      LE_CONFIG_HOME="$_rne_home"
-      CERT_HOME="$_rne_home"
-      _initAPI() { ACME_REVOKE_CERT=""; }
-      _send_signed_request() {
-        echo called >>"$_rne_home/posted"
-        return 0
-      }
-      revoke "$_rne_d" "" ""
-    ) 2>&1
-  )"
+  #The output goes to a file, not into $(...): ksh93 (illumos /bin/sh)
+  #loses the stderr of a subshell captured with 2>&1 in a command substitution.
+  (
+    set -- :
+    . "$lehome/$PROJECT_ENTRY" >/dev/null 2>&1
+    LE_WORKING_DIR="$_rne_home"
+    LE_CONFIG_HOME="$_rne_home"
+    CERT_HOME="$_rne_home"
+    _initAPI() { ACME_REVOKE_CERT=""; }
+    _send_signed_request() {
+      echo called >>"$_rne_home/posted"
+      return 0
+    }
+    revoke "$_rne_d" "" ""
+  ) >"$_rne_home/revoke.out" 2>&1
   _rne_rc="$?"
+  _rne_out="$(cat "$_rne_home/revoke.out")"
   if [ "$_rne_rc" = "0" ]; then
     __fail "revoke succeeded without a revokeCert endpoint."
     return 1
