@@ -44,6 +44,13 @@ if [ "$TEST_CA" ]; then
   CA_ECDSA="$TEST_CA"
 fi
 
+#TEST_CA=none: skip the issuer check of _assertcert, for a CA whose
+#certificates have no issuer CN (the DigiCert MTC sandbox).
+if [ "$TEST_CA" = "none" ]; then
+  CA=""
+  CA_ECDSA=""
+fi
+
 
 
 
