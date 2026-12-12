@@ -5147,33 +5147,62 @@ le_test_calc_validto_renew_time() {
 }
 
 
-le_test_calc_ari_renew_time() {
-  lehome="$DEFAULT_HOME"
+_ari_mock_openssl() {
+  #Source acme.sh with a no-op so both tests can stub openssl in their subshell.
+  set -- :
+  # shellcheck source=acme.sh/acme.sh
+  . "$DEFAULT_HOME/$PROJECT_ENTRY" >/dev/null || return
+  export ACME_OPENSSL_BIN=_ari_openssl
+  _ari_openssl() {
+    [ "$*" = "rand -hex 4" ] || return 1
+    printf "%s\n" "$FAKE_RAND_HEX"
+  }
+}
 
-  #RFC 9773 ARI: the renew time is a point inside the suggestedWindow derived
-  #from the current time, not the window start, so renewals spread out across
-  #the network instead of all firing at the same instant
+
+le_test_rand_below() {
+  _ari_mock_openssl || return
+
+  _assertText "0" "$(FAKE_RAND_HEX=00000000 _rand_below 1)" || return
+  _assertText "5" "$(FAKE_RAND_HEX=0000000f _rand_below 10)" || return
+  _assertText "47" "$(FAKE_RAND_HEX=7fffffff _rand_below 100)" || return
+  _assertText "47" "$(FAKE_RAND_HEX=ffffffff _rand_below 100)" || return
+
+  #Without an explicit fallback time, use the current time.
+  _time() { printf "%s" 604805; }
+  _assertText "5" "$(FAKE_RAND_HEX='' _rand_below 604800)" || return
+  _assertText "5" "$(FAKE_RAND_HEX=abcd _rand_below 604800)" || return
+  _assertText "5" "$(FAKE_RAND_HEX=not-ahex _rand_below 604800)" || return
+}
+
+
+le_test_calc_ari_renew_time() {
+  _ari_mock_openssl || return
+
+  #0x1900 gives an offset of 6400. The time-based fallback gives 6401.
+  FAKE_RAND_HEX=00001900
   _cart_s=1000000000
   _cart_e=1000172800
-  _cart_n=1000000000
-  #1000000000 % 172800 = 6400, so the point is start + 6400
-  _assertText "1000006400" "$("$lehome/$PROJECT_ENTRY" _calc_ari_renew_time "$_cart_s" "$_cart_e" "$_cart_n" 1005000000 "")"  ||  return
+  _cart_n=1000000001
+  _assertText "1000006400" "$(_calc_ari_renew_time "$_cart_s" "$_cart_e" "$_cart_n" 1005000000 "")" || return
   #no --days or --valid-to: the window wins even when it renews later than
   #the schedule it replaces
-  _assertText "1000006400" "$("$lehome/$PROJECT_ENTRY" _calc_ari_renew_time "$_cart_s" "$_cart_e" "$_cart_n" 999000000 "")"  ||  return
+  _assertText "1000006400" "$(_calc_ari_renew_time "$_cart_s" "$_cart_e" "$_cart_n" 999000000 "")" || return
   #pinned by --days or --valid-to: an earlier window still wins, so the CA can
   #pull an urgent renewal forward
-  _assertText "1000006400" "$("$lehome/$PROJECT_ENTRY" _calc_ari_renew_time "$_cart_s" "$_cart_e" "$_cart_n" 1005000000 1)"  ||  return
+  _assertText "1000006400" "$(_calc_ari_renew_time "$_cart_s" "$_cart_e" "$_cart_n" 1005000000 1)" || return
   #pinned: a later window is ignored and the schedule the user asked for stands
-  _assertText "" "$("$lehome/$PROJECT_ENTRY" _calc_ari_renew_time "$_cart_s" "$_cart_e" "$_cart_n" 999000000 1)"  ||  return
+  _assertText "" "$(_calc_ari_renew_time "$_cart_s" "$_cart_e" "$_cart_n" 999000000 1)" || return
   #pinned: the same time is not earlier, so it is ignored as well
-  _assertText "" "$("$lehome/$PROJECT_ENTRY" _calc_ari_renew_time "$_cart_s" "$_cart_e" "$_cart_n" 1000006400 1)"  ||  return
+  _assertText "" "$(_calc_ari_renew_time "$_cart_s" "$_cart_e" "$_cart_n" 1000006400 1)" || return
   #pinned but nothing to compare against yet: the window is taken
-  _assertText "1000006400" "$("$lehome/$PROJECT_ENTRY" _calc_ari_renew_time "$_cart_s" "$_cart_e" "$_cart_n" "" 1)"  ||  return
+  _assertText "1000006400" "$(_calc_ari_renew_time "$_cart_s" "$_cart_e" "$_cart_n" "" 1)" || return
   #a window with no width at all yields no time, pinned or not
-  _assertText "" "$("$lehome/$PROJECT_ENTRY" _calc_ari_renew_time "$_cart_s" "$_cart_s" "$_cart_n" 999000000 "")"  ||  return
+  _assertText "" "$(_calc_ari_renew_time "$_cart_s" "$_cart_s" "$_cart_n" 999000000 "")" || return
   #an ARI response that parsed to nothing yields no time either
-  _assertText "" "$("$lehome/$PROJECT_ENTRY" _calc_ari_renew_time "" "" "$_cart_n" 999000000 "")"  ||  return
+  _assertText "" "$(_calc_ari_renew_time "" "" "$_cart_n" 999000000 "")" || return
+  #If openssl fails, use the time supplied by the caller.
+  _assertText "1000006401" "$(ACME_OPENSSL_BIN=false _calc_ari_renew_time "$_cart_s" "$_cart_e" "$_cart_n" 1005000000 "")" || return
 }
 
 
