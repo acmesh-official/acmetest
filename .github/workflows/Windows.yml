@@ -34,9 +34,9 @@ jobs:
       id: tunnel
       with:
         protocol: http
-        port: 80
+        port: 8888
     - name: Set envs
-      run: echo "TestingDomain=${{steps.tunnel.outputs.server}}" >> $GITHUB_ENV
+      run: echo "TestingDomain=${{steps.tunnel.outputs.server}}" >> $env:GITHUB_ENV
     - name: Set git to use LF
       run: |
           git config --global core.autocrlf false
