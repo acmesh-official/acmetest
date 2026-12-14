@@ -2784,6 +2784,20 @@ le_test_killserverprocs() {
   _assertText "$_kt_long" "$_kt_trace" || return
 }
 
+#_zerossl_eab_err: the error text of a refused ZeroSSL EAB request, empty
+#for a success
+le_test_zerossl_eab_err() {
+  lehome="$DEFAULT_HOME"
+  _zee_refused='{"success":false,"error":{"code":2905,"type":"too_many_eab_credentials_created_for_user","info":"You have created too many EAB credentials over the course of the last 30 days."}}'
+  _assertText "You have created too many EAB credentials over the course of the last 30 days." "$(printf "%s\n" "$_zee_refused" | $lehome/$PROJECT_ENTRY _zerossl_eab_err)" || return
+  _zee_spaced='{"success": false, "error": {"code": 2905, "type": "too_many", "info": "Spaced info."}}'
+  _assertText "Spaced info." "$(printf "%s\n" "$_zee_spaced" | $lehome/$PROJECT_ENTRY _zerossl_eab_err)" || return
+  _zee_noinfo='{"success":false,"error":{"code":2900,"type":"invalid_email"}}'
+  _assertText "invalid_email" "$(printf "%s\n" "$_zee_noinfo" | $lehome/$PROJECT_ENTRY _zerossl_eab_err)" || return
+  _zee_ok='{"success":true,"eab_kid":"kid123","eab_hmac_key":"hmac456"}'
+  _assertText "" "$(printf "%s\n" "$_zee_ok" | $lehome/$PROJECT_ENTRY _zerossl_eab_err)" || return
+  _assertText "" "$(printf "%s\n" "" | $lehome/$PROJECT_ENTRY _zerossl_eab_err)" || return
+}
 le_test_shell() {
 
   _assertText "1648800633" "$($lehome/$PROJECT_ENTRY _date2time "2022-04-01T08:10:33Z")"  ||  return
