@@ -31,7 +31,8 @@ jobs:
       TEST_ACME_Server: "ZeroSSL.com"
       CA_ECDSA: "ZeroSSL ECC DV SSL CA 2"
       CA: "ZeroSSL RSA DV SSL CA 2"
-      CA_EMAIL: "githubtest@acme.sh"
+      # a random prefix is added per run, see "Run Test"
+      CA_EMAIL: "githubci@neilpang.com"
       TEST_PREFERRED_CHAIN: ""
       QUICK_TEST: 1
     steps:
@@ -56,6 +57,11 @@ jobs:
     - name: Run Test
       # Name the variables: sudo-rs (ubuntu-26.04) ignores a bare --preserve-env
       run: |
+          # a new address per run: ZeroSSL limits how many EAB credentials
+          # one address may create in 30 days (error 2905)
+          CA_EMAIL="$(openssl rand -hex 6).$CA_EMAIL"
+          export CA_EMAIL
+          echo "CA_EMAIL=$CA_EMAIL"
           sudo apt-get update && sudo apt-get install -y curl socat && \
           cd ../acmetest && sudo --preserve-env=TEST_ACME_Server,CA_ECDSA,CA,CA_EMAIL,TEST_PREFERRED_CHAIN,QUICK_TEST,TestingDomain,CASE,CI,GITHUB_REF ./letest.sh
 
