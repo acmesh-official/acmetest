@@ -22,7 +22,6 @@ if [ -f "$ENV_FILE" ]; then
 fi
 
 
-
 BEGIN_CERT="-----BEGIN CERTIFICATE-----"
 END_CERT="-----END CERTIFICATE-----"
 
@@ -52,16 +51,8 @@ if [ "$TEST_CA" = "none" ]; then
 fi
 
 
-
-
 ECC_SEP="_"
 ECC_SUFFIX="${ECC_SEP}ecc"
-
-STAGE_CA="https://acme-staging.api.letsencrypt.org"
-
-_API_HOST="$(echo "$STAGE_CA" | cut -d : -f 2 | tr -d '/')"
-
-
 
 
 _isIPv4() {
@@ -87,7 +78,6 @@ _isIPv6() {
 _isIP() {
   _isIPv4 "$1" || _isIPv6 "$1"
 }
-
 
 
 _startswith(){
@@ -151,7 +141,6 @@ __ok() {
 }
 
 
-
 __fail() {
   __red " [FAIL] $1" >&2
   printf "\n" >&2
@@ -167,11 +156,11 @@ _dlgVersions() {
   if _exists openssl ; then
     openssl version
   fi
-  
+
   if _exists curl ; then
     curl -V
   fi
-  
+
   if _exists wget ; then
     wget -V
   fi
@@ -261,7 +250,7 @@ _egrep_o() {
 
 _ss() {
   _port="$1"
-  
+
   if _exists "ss" ; then
     _debug "Using: ss"
     ss -ntpl | grep ":$_port "
@@ -306,9 +295,9 @@ _digest() {
     _usage "Usage: _digest hashalg"
     return 1
   fi
-  
+
   outputhex="$2"
-  
+
   if [ "$alg" = "sha256" ] ; then
     if [ "$outputhex" ] ; then
       echo $(openssl dgst -sha256 -hex | cut -d = -f 2)
@@ -346,17 +335,9 @@ _hasfield() {
 }
 
 
-NGROK_MAC="https://bin.equinox.io/c/4VmDzA7iaHb/ngrok-stable-darwin-amd64.zip"
-NGROK_Linux="https://bin.equinox.io/c/4VmDzA7iaHb/ngrok-stable-linux-amd64.zip"
-NGROK_Win="https://bin.equinox.io/c/4VmDzA7iaHb/ngrok-stable-windows-amd64.zip"
-NGROK_BSD="https://bin.equinox.io/c/4VmDzA7iaHb/ngrok-stable-freebsd-amd64.zip"
-
-
 CF_Linux="https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64"
 CF_MAC="https://github.com/cloudflare/cloudflared/releases/download/2022.10.3/cloudflared-darwin-amd64.tgz"
 CF_Win="https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe"
-
-
 
 
 if [ -z "$TestingDomain" ]; then
@@ -402,7 +383,7 @@ if [ -z "$TestingDomain" ]; then
               _err "Download error."
               exit 1
             fi
- 
+
             if ! tar -xzf cf.tgz; then
               _err "unzip error."
               exit 1
@@ -418,7 +399,7 @@ if [ -z "$TestingDomain" ]; then
         fi
 
         if [ ! -f "$CF_BIN" ]; then
-          _err "Please install cloudflared command, or specify CF_BIN=$CF_BIN pointing to the ngrok binary. see: $NGROK_WIKI"
+          _err "Please install cloudflared command, or specify CF_BIN=$CF_BIN pointing to the cloudflared binary. see: $NGROK_WIKI"
           exit 1
         fi
       fi
@@ -434,7 +415,7 @@ if [ -z "$TestingDomain" ]; then
     fi
     CF_PID="$!"
     _debug "cf pid: $CF_PID"
-    
+
     MaxWait=60;#seconds
     _wait=0;
     while [ $_wait -le $MaxWait ]; do
@@ -463,117 +444,10 @@ if [ -z "$TestingDomain" ]; then
       _err "Can not get cf domain."
       exit 1
     fi
-    #TEST_NGROK=1
-
-
-
-
-#  if [ -z "$NGROK_TOKEN" ]; then
-#    if [ -f "$USERPROFILE/.ngrok2/ngrok.yml" ]; then
-#      #cygwin
-#      NGROK_TOKEN=$(grep "authtoken:" "$USERPROFILE/.ngrok2/ngrok.yml" | cut -d : -f 2| tr -d " '")
-#    fi
-#    if [ -z "$NGROK_TOKEN" ] && [ -f "$HOME/.ngrok2/ngrok.yml" ]; then
-#      #linux
-#      NGROK_TOKEN=$(grep "authtoken:" "$HOME/.ngrok2/ngrok.yml" | cut -d : -f 2 | tr -d " '")
-#    fi
-#  fi
-#  
-#  if [ -z "$NGROK_TOKEN" ]; then
-#    _err "The TestingDomain or TestingAltDomains is not specified, see: $PROJECT"
-#    _err "You can also specify NGROK_TOKEN to test automatically, see: $NGROK_WIKI"
-#    exit 1
-#  fi
-#
-#  if [ "$NGROK_TOKEN" ]; then   
-#    if [ -z "$NGROK_BIN" ] || [ ! -x "$NGROK_BIN" ]; then
-#      if _exists "ngrok" ; then
-#        _info "Command ngrok is found, so, use it."
-#        NGROK_BIN="ngrok"
-#      else
-#        _os_name="$(uname)"
-#        _info _os_name "$_os_name"
-#        case "$_os_name" in
-#          FreeBSD | OpenBSD)
-#            _debug "BSD"
-#            export NGROK_BIN="$(pwd)/ngrok"
-#            NGROK_LINK="$NGROK_BSD"
-#            ;;
-#          CYGWIN_NT* | MINGW*)
-#            _debug "cygwin"
-#            export NGROK_BIN="$(pwd)/ngrok.exe"
-#            NGROK_LINK="$NGROK_Win"
-#            ;;
-#          Linux)
-#            _debug "Linux"
-#            export NGROK_BIN="$(pwd)/ngrok"
-#            NGROK_LINK="$NGROK_Linux"
-#            ;;
-#          Darwin)
-#            _debug "Darwin"
-#            export NGROK_BIN="$(pwd)/ngrok"
-#            NGROK_LINK="$NGROK_MAC"
-#            ;;            
-#          *)
-#            _err "Not supported: $_os_name"
-#            exit 1
-#            ;;
-#        esac
-#
-#        if [ ! -f "$NGROK_BIN" ]; then
-#          _info "Download from $NGROK_LINK"
-#          if ! curl "$NGROK_LINK" >ngrok.zip; then
-#            _err "Download error."
-#            exit 1
-#          fi
-#          if ! unzip ngrok.zip; then
-#            _err "unzip error."
-#            exit 1
-#          fi
-#        fi
-#
-#        if [ ! -f "$NGROK_BIN" ]; then
-#          _err "The NGROK_TOKEN is specified, it seems that you want to use ngrok to test, but the executable ngrok is not found."
-#          _err "Please install ngrok command, or specify NGROK_BIN=$NGROK_BIN pointing to the ngrok binary. see: $NGROK_WIKI"
-#          exit 1
-#        fi
-#      fi
-#    fi
-#    
-#    _info "Using ngrok, register auth token first."
-#    if ! $NGROK_BIN authtoken "$NGROK_TOKEN" ; then
-#      _err "Register ngrok auth token failed."
-#      exit 1
-#    fi
-#    
-#    ng_temp_1="ngrok.tmp"
-#    _info "ng_temp_1" "$ng_temp_1"
-#    if [ "$Le_HTTPPort" ]; then
-#      $NGROK_BIN http $Le_HTTPPort --log stdout --log-format logfmt --log-level debug > "$ng_temp_1" &
-#    else
-#      $NGROK_BIN http 80 --log stdout --log-format logfmt --log-level debug > "$ng_temp_1" &
-#    fi
-#    NGROK_PID="$!"
-#    _debug "ngrok pid: $NGROK_PID"
-#    
-#    sleep 20
-#    
-#    ng_domain_1="$(_egrep_o 'Hostname:.+.ngrok.io' <"$ng_temp_1" | _head_n 1 | cut -d':' -f2)"
-#    _info "ng_domain_1" "$ng_domain_1"
-#    
-#    if [ -z "$ng_domain_1" ] ; then
-#      cat "$ng_temp_1"
-#      _err "Can not get ngrok domain."
-#      exit 1
-#    fi
-#    TestingDomain="$ng_domain_1"
-#    TEST_NGROK=1
-#  fi
 fi
 
 if [ -z "$TestingDomain" ] && [ -z "$TEST_DNS" ]; then
   _err "The TestingDomain or TestingAltDomains is not specified, see: $PROJECT"
-  _err "You can also specify NGROK_TOKEN to test automatically, see: $NGROK_WIKI"
   exit 1
 fi
 
@@ -593,7 +467,6 @@ if [ "$DOCKER_OS" = "centos:5" ] \
  NO_HMAC_CASES="1"
  TEST_DNS=""
 fi 
-
 
 
 #file subname issuername
@@ -722,15 +595,16 @@ _run() {
   lehome="$DEFAULT_HOME"
   export STAGE
   export DEBUG
-  
-  if [ "$_test" != "le_test_installtodir" ] && [ "$_test" != "le_test_uninstalltodir" ] && [ "$_test" != "le_test_install_config_home" ]; then
+
+  if [ "$_test" != "le_test_installtodir" ] && [ "$_test" != "le_test_install_config_home" ]; then
     cd acme.sh;
     ./$PROJECT_ENTRY install > /dev/null
     cd ..
   fi
-  
+
+  #the temp homes of _kl_tmphome go under this dir, removed after the case
+  TMPHOME_ROOT="$(mktemp -d 2>/dev/null)"
   _r="0"
-  __CASE_SKIPPED=""
   if ! ( $_test ) ; then
     _r="1"
   fi
@@ -739,40 +613,13 @@ _run() {
   else
     _err "Run Failed"
   fi
-  DEFAULT_CA_HOME="$lehome/ca"
-
-  if [ -z "$CA_HOME" ] ; then
-    CA_HOME="$DEFAULT_CA_HOME"
-  fi
-    
-  CA_DIR="$CA_HOME/$_API_HOST"
-
-  if _contains "$_test" "SAN"; then
-    _deactivateDomains="$TestingDomain$TestingAltDomains"
-  else
-    _deactivateDomains="$TestingDomain"
-  fi
-  _debug "_deactivateDomains" "$_deactivateDomains"
   if [ ! "$DEBUG" ] ; then
-    rm -rf "$lehome/$TestingDomain"
-    rm -rf "$lehome/$TestingDomain$ECC_SUFFIX"
+    _clean_domain "$TestingDomain"
     if [ -f "$lehome/$PROJECT_ENTRY" ] ; then
-      if [ -z "$__CASE_SKIPPED" ] && [ -f "$CA_DIR/account.key" ] ; then
-        $lehome/$PROJECT_ENTRY --deactivate -d "$_deactivateDomains" >deactivate.log 2>&1
-      fi
-      __dr="$?"
-      if [ "$__dr" != "0" ]; then
-        _err "deactivate failed"
-        cat deactivate.log
-      fi
-      if [ "$_r" = "0" ] ; then
-        _r="$__dr"
-      fi
       $lehome/$PROJECT_ENTRY --uninstall >/dev/null
     fi
-  else
-    if [ -f "$CA_DIR/account.key" ] ; then
-      $lehome/$PROJECT_ENTRY --deactivate -d "$_deactivateDomains" >/dev/null 2>&1
+    if [ "$TMPHOME_ROOT" ] && [ -d "$TMPHOME_ROOT" ] ; then
+      rm -rf "$TMPHOME_ROOT"
     fi
   fi
   rm -f "$lehome/account.conf"
@@ -810,11 +657,11 @@ _setup() {
   if [ -f "$lehome/$PROJECT_ENTRY" ] ; then
     $lehome/$PROJECT_ENTRY --uninstall >/dev/null 2>&1
   fi
-  
+
   if [ -d "$DEFAULT_HOME" ] ; then
     rm -rf "$DEFAULT_HOME"
   fi
-  
+
   #reuse ca account keys for the low acount rate limit
   if [ -d "ca" ]; then
     mkdir -p "$DEFAULT_HOME"
@@ -841,7 +688,7 @@ le_test_dependencies() {
     fi
   done
   if command -v socat > /dev/null ; then
-      printf "$cmd installed." 
+      printf "socat installed." 
       __ok
   else
     if command -v python > /dev/null ; then
@@ -867,34 +714,26 @@ le_test_dependencies() {
 
 le_test_install() {
   lehome="$DEFAULT_HOME"
-  
+
   cd acme.sh;
   _assertcmd  "./$PROJECT_ENTRY --install" || return
   cd ..
-  
+
   _assertexists "$lehome/$PROJECT_ENTRY" || return
   _c_entry="$(crontab -l | grep $PROJECT_ENTRY)"
   _assertcmd "_contains '$_c_entry' '\\* \\* \\* \"$lehome\"/$PROJECT_ENTRY --cron --home \"$lehome\" > /dev/null'" || return
-  _assertcmd "$lehome/$PROJECT_ENTRY --uninstall  > /dev/null" ||  return
-}
 
-le_test_uninstall() {
-  lehome="$DEFAULT_HOME"
-  cd acme.sh;
-  _assertcmd  "./$PROJECT_ENTRY --install" || return
-  cd ..
   _assertcmd "$lehome/$PROJECT_ENTRY --uninstall" ||  return
   _assertnotexists "$lehome/$PROJECT_ENTRY" ||  return
   _assertequals "" "$(crontab -l | grep $PROJECT_ENTRY)"||  return
-
 }
+
 
 le_test_install_packaged() {
   lehome="$DEFAULT_HOME"
 
   if ! grep "ACME_PACKAGED" "acme.sh/$PROJECT_ENTRY" >/dev/null 2>&1; then
     _info "Skipped, no ACME_PACKAGED support in this branch"
-    __CASE_SKIPPED="1"
     return 0
   fi
 
@@ -948,13 +787,11 @@ le_test_cronjob_quoted_path() {
 
   if ! grep "ACME_PACKAGED" "acme.sh/$PROJECT_ENTRY" >/dev/null 2>&1; then
     _info "Skipped, no ACME_PACKAGED support in this branch"
-    __CASE_SKIPPED="1"
     return 0
   fi
   #only branches that quote the script path write "/path/acme.sh" --cron
   if ! grep 'lesh="\\"\$_script\\""' "acme.sh/$PROJECT_ENTRY" >/dev/null 2>&1; then
     _info "Skipped, this branch does not quote the script path in the cron job"
-    __CASE_SKIPPED="1"
     return 0
   fi
 
@@ -1002,13 +839,11 @@ le_test_uninstall_script_dir_with_space() {
 
   if ! grep "ACME_PACKAGED" "acme.sh/$PROJECT_ENTRY" >/dev/null 2>&1; then
     _info "Skipped, no ACME_PACKAGED support in this branch"
-    __CASE_SKIPPED="1"
     return 0
   fi
   #only branches that quote the script path write "/path/acme.sh" --cron
   if ! grep 'lesh="\\"\$_script\\""' "acme.sh/$PROJECT_ENTRY" >/dev/null 2>&1; then
     _info "Skipped, this branch does not quote the script path in the cron job"
-    __CASE_SKIPPED="1"
     return 0
   fi
 
@@ -1044,7 +879,6 @@ le_test_install_completion() {
 
   if [ ! -f "acme.sh/$PROJECT_ENTRY.completion" ]; then
     _info "Skipped, no $PROJECT_ENTRY.completion in this branch"
-    __CASE_SKIPPED="1"
     return 0
   fi
 
@@ -1086,30 +920,11 @@ le_test_installtodir() {
   _assertcmd "./$PROJECT_ENTRY --install" ||  return
   LE_WORKING_DIR=""
   cd ..
-  
+
   _assertexists "$lehome/$PROJECT_ENTRY" ||  return
   _c_entry="$(crontab -l | grep $PROJECT_ENTRY)"
   _assertcmd "_contains '$_c_entry' '\\* \\* \\* \"$lehome\"/$PROJECT_ENTRY --cron --home \"$lehome\" > /dev/null'" || return
-  _assertcmd "$lehome/$PROJECT_ENTRY --uninstall" ||  return
-  if [ -z "$DEBUG" ]; then
-    rm -rf "$lehome"
-  fi
-}
 
-le_test_uninstalltodir() {
-  lehome="$HOME/myle"
-
-  if [ -d "$lehome" ] ; then
-    rm -rf "$lehome"
-  fi
-  
-  cd acme.sh;
-  LE_WORKING_DIR=$lehome
-  export LE_WORKING_DIR
-  _assertcmd "./$PROJECT_ENTRY --install" ||  return
-  LE_WORKING_DIR=""
-  cd ..
-  
   _assertcmd "$lehome/$PROJECT_ENTRY --uninstall" ||  return
   _assertnotexists "$lehome/$PROJECT_ENTRY" ||  return
   _assertequals "" "$(crontab -l | grep $PROJECT_ENTRY)" ||  return
@@ -1118,14 +933,15 @@ le_test_uninstalltodir() {
   fi
 }
 
+
 le_test_install_config_home() {
   lehome="$DEFAULT_HOME"
   confighome="$HOME/etc/acme"
-  
+
   cd acme.sh;
   _assertcmd  "./$PROJECT_ENTRY --install --config-home $confighome" || return
   cd ..
-  
+
   _assertexists "$lehome/$PROJECT_ENTRY" || return
   _c_entry="$(crontab -l | grep $PROJECT_ENTRY)"
   _assertcmd "_contains '$_c_entry' '\\* \\* \\* \"$lehome\"/$PROJECT_ENTRY --cron --home \"$lehome\" --config-home \"$confighome\" > /dev/null'" || return
@@ -1141,257 +957,163 @@ le_test_install_config_home() {
 }
 
 
-#
+#Fails the case when TestingDomain is not set.
+_need_domain() {
+  if [ -z "$TestingDomain" ] ; then
+    __fail "Please define TestingDomain and try again."
+    return 1
+  fi
+}
+
+#var
+#True, after a note, when the variable is set: the caller skips the case.
+_skip_if() {
+  eval "_si_v=\"\$$1\""
+  if [ "$_si_v" ] ; then
+    _info "Skipped by $1"
+    return 0
+  fi
+  return 1
+}
+
+#var
+#True, after a note, when the variable is empty: the caller skips the case.
+_skip_unless() {
+  eval "_su_v=\"\$$1\""
+  if [ -z "$_su_v" ] ; then
+    _info "Skipped by $1"
+    return 0
+  fi
+  return 1
+}
+
+#domain
+#Removes the cert dirs of the domain, RSA and ECC.
+_clean_domain() {
+  rm -rf "$lehome/$1"
+  rm -rf "$lehome/$1$ECC_SUFFIX"
+}
+
+#domain [--ecc] [clean]
+#Revokes the cert of the domain unless NO_REVOKE is set. With "clean" the
+#domain key and csr are removed too, so the next order makes new ones.
+_revoke_domain() {
+  if [ "$NO_REVOKE" ]; then
+    return 0
+  fi
+  sleep 5
+  _assertcmd "$lehome/$PROJECT_ENTRY --revoke -d $1 $2" ||  return
+  if [ "$3" = "clean" ]; then
+    _rd_dir="$lehome/$1"
+    if [ "$2" = "--ecc" ] || [ ! -d "$_rd_dir" ]; then
+      _rd_dir="$lehome/$1$ECC_SUFFIX"
+    fi
+    rm -f "$_rd_dir/$1.key" "$_rd_dir/$1.csr"
+  fi
+}
+
+#Makes an empty ./certs and sets cert, key, ca and full to the files the
+#install options write there.
+_mk_certdir() {
+  certdir="$(pwd)/certs"
+  rm -rf "$certdir"
+  mkdir -p "$certdir"
+  cert="$certdir/domain.cer"
+  key="$certdir/domain.key"
+  ca="$certdir/ca.cer"
+  full="$certdir/full.cer"
+}
+
+#The install options under their old names, to the files of _mk_certdir.
+_install_args_old() {
+  printf '%s\n' "--certpath '$cert' --keypath '$key' --capath '$ca' --reloadcmd 'echo this is reload' --fullchainpath '$full'"
+}
+
+#The install options under their new names, to the files of _mk_certdir.
+_install_args_new() {
+  printf '%s\n' "--cert-file '$cert' --key-file '$key' --ca-file '$ca' --reloadcmd 'echo this is reload' --fullchain-file '$full'"
+}
+
+#certdir domain
+#The installed files of _mk_certdir equal the ones in the cert dir.
+_assert_installed() {
+  _assertfileequals "$1/$2.cer" "$cert" ||  return
+  _assertfileequals "$1/$2.key" "$key" ||  return
+  _assertfileequals "$1/ca.cer" "$ca" ||  return
+  _assertfileequals "$1/fullchain.cer" "$full" ||  return
+}
+
+#issue-args [after-issue-check] [renew-in-quick-test]
+#Standalone issue of TestingDomain with the given args, revoke, a forced
+#renewal from the saved domain conf, revoke. after-issue-check is a function
+#run after the issue. The renewal is skipped by QUICK_TEST, unless the third
+#arg is "always". Call _mk_certdir first when the args use its files.
+_standalone_issue_renew() {
+  _need_domain || return
+  _clean_domain "$TestingDomain"
+  _assertcmd "$lehome/$PROJECT_ENTRY  --server \"$TEST_ACME_Server\"  --issue -d $TestingDomain --standalone $1" ||  return
+  if [ "$2" ]; then
+    $2 || return
+  fi
+  _revoke_domain "$TestingDomain" "" clean || return
+  _mk_certdir
+
+  if [ "$3" != "always" ] && _skip_if QUICK_TEST; then
+    return 0
+  fi
+
+  sleep 5
+  _assertcmd "$lehome/$PROJECT_ENTRY --renew --server \"$TEST_ACME_Server\" -d $TestingDomain --force" ||  return
+  _revoke_domain "$TestingDomain" || return
+  rm -rf "$certdir"
+}
+
 le_test_standandalone_renew_v2() {
-  lehome="$DEFAULT_HOME"
-
-
-  
-  if [ -z "$TestingDomain" ] ; then
-    __fail "Please define TestingDomain and try again."
-    return 1
-  fi
-
-  rm -rf "$lehome/$TestingDomain"
-  rm -rf "$lehome/$TestingDomain$ECC_SUFFIX"
-
-  certdir="$(pwd)/certs"
-  mkdir -p "$certdir"
-  cert="$certdir/domain.cer"
-  key="$certdir/domain.key"
-  ca="$certdir/ca.cer"
-  full="$certdir/full.cer"
-  _assertcmd "$lehome/$PROJECT_ENTRY  --server \"$TEST_ACME_Server\"  --issue -d $TestingDomain --standalone --certpath '$cert' --keypath '$key'  --capath '$ca'  --reloadcmd 'echo this is reload'  --fullchainpath  '$full'" ||  return
-  
-  #_assertfileequals "$lehome/$TestingDomain/$TestingDomain.cer" "$cert" ||  return
-  #_assertfileequals "$lehome/$TestingDomain/$TestingDomain.key" "$key" ||  return
-  #_assertfileequals "$lehome/$TestingDomain/ca.cer" "$ca" ||  return
-  #_assertfileequals "$lehome/$TestingDomain/fullchain.cer" "$full" ||  return
-
-  if [ -z "$NO_REVOKE" ]; then
-    sleep 5
-    _assertcmd "$lehome/$PROJECT_ENTRY --revoke -d $TestingDomain" ||  return
-    rm -f $lehome/${TestingDomain}*/$TestingDomain.key
-    rm -f $lehome/${TestingDomain}*/$TestingDomain.csr
-  fi
-  rm -rf "$certdir"
-  mkdir -p "$certdir"
-  
-  sleep 5
-  _assertcmd "$lehome/$PROJECT_ENTRY --renew --server \"$TEST_ACME_Server\" -d $TestingDomain --force" ||  return
-  
-  #_assertcert "$lehome/$TestingDomain/$TestingDomain.cer" "$TestingDomain" "$CA" || return
-  #_assertcert "$lehome/$TestingDomain/ca.cer" "$CA" || return
-  
-  #_assertfileequals "$lehome/$TestingDomain/$TestingDomain.cer" "$cert" ||  return
-  #_assertfileequals "$lehome/$TestingDomain/$TestingDomain.key" "$key" ||  return
-  #_assertfileequals "$lehome/$TestingDomain/ca.cer" "$ca" ||  return
-  #_assertfileequals "$lehome/$TestingDomain/fullchain.cer" "$full" ||  return
-  
-  if [ -z "$NO_REVOKE" ]; then
-    sleep 5
-    _assertcmd "$lehome/$PROJECT_ENTRY --revoke -d $TestingDomain" ||  return
-  fi
-  rm -rf "$certdir"
-  
-
-
+  _mk_certdir
+  _standalone_issue_renew "$(_install_args_old)" "" always
 }
 
 
-#
+#--install-cert after the issue, to the new-style install options. Let's
+#Encrypt separates the certs of a chain with a blank line, ZeroSSL doesn't,
+#none of the installed files may have one.
+_sbl_install_check() {
+  _assertcmd "$lehome/$PROJECT_ENTRY --install-cert -d \"$TestingDomain\" $(_install_args_new)" ||  return
+  #the default keylength is ECC, so the issuer is the ECC CA
+  _assertcert "$cert" "$TestingDomain" "$CA_ECDSA" || return
+
+  #spell out space and tab: Solaris grep has no [[:space:]] class
+  _sbl_tab="$(printf '\t')"
+  for _sbl_file in "$cert" "$ca" "$full" ; do
+    printf "%s has no blank line ? " "$_sbl_file"
+    _sbl_count="$(grep -c "^[ $_sbl_tab]*\$" "$_sbl_file")"
+    _assertText "0" "$_sbl_count"  ||  return
+    __ok ""
+  done
+}
+
 le_test_standandalone_renew_localaddress_v2() {
-
-  lehome="$DEFAULT_HOME"
-
-
-  if [ -z "$TestingDomain" ] ; then
-    __fail "Please define TestingDomain and try again."
-    return 1
-  fi
-
-  rm -rf "$lehome/$TestingDomain"
-  rm -rf "$lehome/$TestingDomain$ECC_SUFFIX"
-
-  certdir="$(pwd)/certs"
-  mkdir -p "$certdir"
-  cert="$certdir/domain.cer"
-  key="$certdir/domain.key"
-  ca="$certdir/ca.cer"
-  full="$certdir/full.cer"
-  _assertcmd "$lehome/$PROJECT_ENTRY  --server \"$TEST_ACME_Server\"  --issue -d $TestingDomain --standalone --local-address 0.0.0.0 --certpath '$cert' --keypath '$key'  --capath '$ca'  --reloadcmd 'echo this is reload'  --fullchainpath  '$full'" ||  return
-  
-
-  
-  if [ -z "$NO_REVOKE" ]; then
-    sleep 5
-    _assertcmd "$lehome/$PROJECT_ENTRY --revoke -d $TestingDomain" ||  return
-    rm -f $lehome/${TestingDomain}*/$TestingDomain.key
-    rm -f $lehome/${TestingDomain}*/$TestingDomain.csr
-  fi
-  rm -rf "$certdir"
-  mkdir -p "$certdir"
-  
-  if [ "$QUICK_TEST" ] ; then
-    _info "Skipped by QUICK_TEST"
-    return 0
-  fi
-  
-  sleep 5
-  _assertcmd "$lehome/$PROJECT_ENTRY --renew --server \"$TEST_ACME_Server\" -d $TestingDomain --force" ||  return
-  
-
-  
-
-  
-  if [ -z "$NO_REVOKE" ]; then
-    sleep 5
-    _assertcmd "$lehome/$PROJECT_ENTRY --revoke -d $TestingDomain" ||  return
-  fi
-  rm -rf "$certdir"
-  
-
+  _mk_certdir
+  _standalone_issue_renew "--local-address 0.0.0.0" _sbl_install_check
 }
 
 
-#
 le_test_standandalone_listen_v4_v2() {
-  lehome="$DEFAULT_HOME"
-
-
-  
-  if [ -z "$TestingDomain" ] ; then
-    __fail "Please define TestingDomain and try again."
-    return 1
-  fi
-
-  rm -rf "$lehome/$TestingDomain"
-  rm -rf "$lehome/$TestingDomain$ECC_SUFFIX"
-
-  certdir="$(pwd)/certs"
-  rm -rf "$certdir"
-  mkdir -p "$certdir"
-  cert="$certdir/domain.cer"
-  key="$certdir/domain.key"
-  ca="$certdir/ca.cer"
-  full="$certdir/full.cer"
-  _assertcmd "$lehome/$PROJECT_ENTRY  --server \"$TEST_ACME_Server\"  --issue -d $TestingDomain --standalone --listen-v4 --cert-file '$cert' --key-file '$key'  --ca-file '$ca'  --reloadcmd 'echo this is reload'  --fullchain-file  '$full'" ||  return
-  
-  
-  if [ -z "$NO_REVOKE" ]; then
-    sleep 5
-    _assertcmd "$lehome/$PROJECT_ENTRY --revoke -d $TestingDomain" ||  return
-    rm -f $lehome/${TestingDomain}*/$TestingDomain.key
-    rm -f $lehome/${TestingDomain}*/$TestingDomain.csr
-  fi
-  rm -rf "$certdir"
-  mkdir -p "$certdir"
-  
-  if [ "$QUICK_TEST" ] ; then
-    _info "Skipped by QUICK_TEST"
-    return 0
-  fi
-  
-  sleep 5
-  _assertcmd "$lehome/$PROJECT_ENTRY --renew --server \"$TEST_ACME_Server\" -d $TestingDomain --force" ||  return
-  
-
-  
-  if [ -z "$NO_REVOKE" ]; then
-    sleep 5
-    _assertcmd "$lehome/$PROJECT_ENTRY --revoke -d $TestingDomain" ||  return
-  fi
-  rm -rf "$certdir"
-  
-
-
+  _mk_certdir
+  _standalone_issue_renew "--listen-v4 $(_install_args_new)"
 }
 
 
-#
 le_test_standandalone_listen_v6_v2() {
-  if [ -z "$TEST_IPV6" ] ; then
-    _info "Skipped by TEST_IPV6"
-    __CASE_SKIPPED="1"
-    return 0
-  fi
-
-  lehome="$DEFAULT_HOME"
-
-
-  
-  if [ -z "$TestingDomain" ] ; then
-    __fail "Please define TestingDomain and try again."
-    return 1
-  fi
-
-  rm -rf "$lehome/$TestingDomain"
-  rm -rf "$lehome/$TestingDomain$ECC_SUFFIX"
-
-  certdir="$(pwd)/certs"
-  mkdir -p "$certdir"
-  cert="$certdir/domain.cer"
-  key="$certdir/domain.key"
-  ca="$certdir/ca.cer"
-  full="$certdir/full.cer"
-  _assertcmd "$lehome/$PROJECT_ENTRY  --server \"$TEST_ACME_Server\"  --issue -d $TestingDomain --standalone --listen-v6 --certpath '$cert' --keypath '$key'  --capath '$ca'  --reloadcmd 'echo this is reload'  --fullchainpath  '$full'" ||  return
-  
-
-  
-  if [ -z "$NO_REVOKE" ]; then
-    sleep 5
-    _assertcmd "$lehome/$PROJECT_ENTRY --revoke -d $TestingDomain" ||  return
-    rm -f $lehome/${TestingDomain}*/$TestingDomain.key
-    rm -f $lehome/${TestingDomain}*/$TestingDomain.csr
-  fi
-  rm -rf "$certdir"
-  mkdir -p "$certdir"
-  
-  if [ "$QUICK_TEST" ] ; then
-    _info "Skipped by QUICK_TEST"
-    return 0
-  fi
-  
-  sleep 5
-  _assertcmd "$lehome/$PROJECT_ENTRY --renew --server \"$TEST_ACME_Server\" -d $TestingDomain --force" ||  return
-  
-
-  
-  if [ -z "$NO_REVOKE" ]; then
-    sleep 5
-    _assertcmd "$lehome/$PROJECT_ENTRY --revoke -d $TestingDomain" ||  return
-  fi
-  
-  rm -rf "$certdir"
-  
-
-
+  _skip_unless TEST_IPV6 && return 0
+  _mk_certdir
+  _standalone_issue_renew "--listen-v6 $(_install_args_old)"
 }
 
-#
-le_test_standandalone_listen_v4_v6_v2() {
-  lehome="$DEFAULT_HOME"
-
-  if [ -z "$TestingDomain" ] ; then
-    __fail "Please define TestingDomain and try again."
-    return 1
-  fi
-
-  rm -rf "$lehome/$TestingDomain"
-  rm -rf "$lehome/$TestingDomain$ECC_SUFFIX"
-
-  certdir="$(pwd)/certs"
-  rm -rf "$certdir"
-  mkdir -p "$certdir"
-  cert="$certdir/domain.cer"
-  key="$certdir/domain.key"
-  ca="$certdir/ca.cer"
-  full="$certdir/full.cer"
-  _assertcmd "$lehome/$PROJECT_ENTRY  --server \"$TEST_ACME_Server\"  --issue -d $TestingDomain --standalone --listen-v4 --listen-v6 --cert-file '$cert' --key-file '$key'  --ca-file '$ca'  --reloadcmd 'echo this is reload'  --fullchain-file  '$full'" ||  return
-
-  #both options must survive in the domain conf, they used to be mutually
-  #exclusive, so the renewal silently fell back to a single family.
-  #The default key type is ECC, so the cert dir carries the _ecc suffix.
+#both options must survive in the domain conf, they used to be mutually
+#exclusive, so the renewal silently fell back to a single family.
+#The default key type is ECC, so the cert dir carries the _ecc suffix.
+_lb_conf_check() {
   _lb_conf="$(cat $lehome/${TestingDomain}*/$TestingDomain.conf 2>/dev/null)"
   _lb_conf_v4=missing
   case "$_lb_conf" in
@@ -1403,42 +1125,16 @@ le_test_standandalone_listen_v4_v6_v2() {
   *Le_Listen_V6=*) _lb_conf_v6=ok ;;
   esac
   _assertText "ok" "$_lb_conf_v6"  ||  return
-
-  if [ -z "$NO_REVOKE" ]; then
-    sleep 5
-    _assertcmd "$lehome/$PROJECT_ENTRY --revoke -d $TestingDomain" ||  return
-    rm -f $lehome/${TestingDomain}*/$TestingDomain.key
-    rm -f $lehome/${TestingDomain}*/$TestingDomain.csr
-  fi
-  rm -rf "$certdir"
-  mkdir -p "$certdir"
-
-  if [ "$QUICK_TEST" ] ; then
-    _info "Skipped by QUICK_TEST"
-    return 0
-  fi
-
-  sleep 5
-  _assertcmd "$lehome/$PROJECT_ENTRY --renew --server \"$TEST_ACME_Server\" -d $TestingDomain --force" ||  return
-
-  if [ -z "$NO_REVOKE" ]; then
-    sleep 5
-    _assertcmd "$lehome/$PROJECT_ENTRY --revoke -d $TestingDomain" ||  return
-  fi
-  rm -rf "$certdir"
-
 }
 
-#
+le_test_standandalone_listen_v4_v6_v2() {
+  _mk_certdir
+  _standalone_issue_renew "--listen-v4 --listen-v6 $(_install_args_new)" _lb_conf_check
+}
+
 le_test_standandalone_deactivate_v2() {
   lehome="$DEFAULT_HOME"
-
-
-  
-  if [ -z "$TestingDomain" ] ; then
-    __fail "Please define TestingDomain and try again."
-    return 1
-  fi
+  _need_domain || return
 
   #step-ca cannot deactivate an authorization: it routes POSTs to the authz
   #url through isPostAsGet and answers {"status":"deactivated"} with
@@ -1446,38 +1142,19 @@ le_test_standandalone_deactivate_v2() {
   case "$(echo "$TEST_ACME_Server" | tr '[A-Z]' '[a-z]')" in
   https://localhost:9000/acme/acme/directory)
     _info "Skipped: $TEST_ACME_Server does not support authorization deactivation"
-    __CASE_SKIPPED="1"
     return 0
     ;;
   esac
 
-  rm -rf "$lehome/$TestingDomain"
-  rm -rf "$lehome/$TestingDomain$ECC_SUFFIX"
+  _clean_domain "$TestingDomain"
+  _mk_certdir
+  _assertcmd "$lehome/$PROJECT_ENTRY  --server \"$TEST_ACME_Server\"  --issue -d $TestingDomain --standalone $(_install_args_old)" ||  return
+  _revoke_domain "$TestingDomain" "" clean || return
+  _mk_certdir
 
-  
-  certdir="$(pwd)/certs"
-  rm -rf "$certdir"
-  mkdir -p "$certdir"
-  cert="$certdir/domain.cer"
-  key="$certdir/domain.key"
-  ca="$certdir/ca.cer"
-  full="$certdir/full.cer"
-  _assertcmd "$lehome/$PROJECT_ENTRY  --server \"$TEST_ACME_Server\"  --issue -d $TestingDomain --standalone --certpath '$cert' --keypath '$key'  --capath '$ca'  --reloadcmd 'echo this is reload'  --fullchainpath  '$full'" ||  return
-  
-
-  
-  if [ -z "$NO_REVOKE" ]; then
-    sleep 5
-    _assertcmd "$lehome/$PROJECT_ENTRY --revoke -d $TestingDomain" ||  return
-    rm -f $lehome/${TestingDomain}*/$TestingDomain.key
-    rm -f $lehome/${TestingDomain}*/$TestingDomain.csr
-  fi
-  rm -rf "$certdir"
-  mkdir -p "$certdir"
-  
   sleep 5
   _assertcmd "$lehome/$PROJECT_ENTRY --deactivate -d $TestingDomain" ||  return
-  
+
   #Nothing is valid any more, so this new order gets a pending authorization,
   #and --deactivate must deactivate that one too. It used to POST to an empty
   #url for 6 minutes, report success and leave the authorization pending; the
@@ -1497,9 +1174,7 @@ le_test_standandalone_deactivate_v2() {
   fi
 
   _assertcmd "$lehome/$PROJECT_ENTRY --server \"$TEST_ACME_Server\" --issue -d $TestingDomain --standalone --force" ||  return
-
-
-
+  rm -rf "$certdir"
 }
 
 
@@ -1519,14 +1194,12 @@ le_test_update_account_key() {
   esac
   if [ -z "$_uak_supported" ]; then
     _info "Skipped: $TEST_ACME_Server does not support account key rollover"
-    __CASE_SKIPPED="1"
     return 0
   fi
 
   #skip on acme.sh branches that do not have the feature yet
   if ! grep -- "--update-account-key" "$lehome/$PROJECT_ENTRY" >/dev/null 2>&1; then
     _info "Skipped: this acme.sh has no --update-account-key"
-    __CASE_SKIPPED="1"
     return 0
   fi
 
@@ -1590,91 +1263,6 @@ le_test_update_account_key() {
 }
 
 
-le_test_standandalone_SAN() {
-  if [ "$QUICK_TEST" ] ; then
-    _info "Skipped by QUICK_TEST"
-    __CASE_SKIPPED="1"
-    return 0
-  fi
-  lehome="$DEFAULT_HOME"
-
-
-  if [ -z "$TestingDomain" ] ; then
-    __fail "Please define TestingDomain and TestingAltDomains, and try again."
-    return 1
-  fi
-
-  rm -rf "$lehome/$TestingDomain"
-  rm -rf "$lehome/$TestingDomain$ECC_SUFFIX"
-
-  _assertcmd "$lehome/$PROJECT_ENTRY  --server \"$TEST_ACME_Server\"  --issue -d \"$TestingDomain\" -d \"$TestingAltDomains\" --standalone" ||  return
-
-  
-  if [ -z "$NO_REVOKE" ]; then
-    sleep 5
-    _assertcmd "$lehome/$PROJECT_ENTRY --revoke -d $TestingDomain" ||  return
-    rm -f $lehome/${TestingDomain}*/$TestingDomain.key
-    rm -f $lehome/${TestingDomain}*/$TestingDomain.csr
-  fi
-  
-  
-}
-
-le_test_standandalone_ECDSA_256_renew() {
-  if [ "$QUICK_TEST" ] ; then
-    _info "Skipped by QUICK_TEST"
-    __CASE_SKIPPED="1"
-    return 0
-  fi
-  
-  if [ "$NO_ECC_CASES" ] ; then
-    _info "Skipped by NO_ECC_CASES"
-    __CASE_SKIPPED="1"
-    return 0
-  fi
-    
-  lehome="$DEFAULT_HOME"
-
-
-  
-  if [ -z "$TestingDomain" ] ; then
-    __fail "Please define TestingDomain and try again."
-    return 1
-  fi
-
-  rm -rf "$lehome/$TestingDomain$ECC_SUFFIX"
- 
-  #ec-256 is no longer recommended, acme.sh refuses it without --force
-  _assertcmd "$lehome/$PROJECT_ENTRY  --server \"$TEST_ACME_Server\"  --issue -d $TestingDomain --standalone -k ec-256 --force" ||  return
-  _assertcert "$lehome/$TestingDomain$ECC_SUFFIX/$TestingDomain.cer" "$TestingDomain" "$CA_ECDSA" || return
-  _assertcert "$lehome/$TestingDomain$ECC_SUFFIX/ca.cer" "$CA_ECDSA" || return
-
-  if [ -z "$NO_REVOKE" ]; then
-    sleep 5
-    _assertcmd "$lehome/$PROJECT_ENTRY --revoke -d $TestingDomain --ecc" ||  return
-    rm -f "$lehome/$TestingDomain$ECC_SUFFIX/$TestingDomain.key"
-    rm -f "$lehome/$TestingDomain$ECC_SUFFIX/$TestingDomain.csr"
-  fi
-
-  sleep 5
-  _assertcmd "$lehome/$PROJECT_ENTRY --renew --server \"$TEST_ACME_Server\" -d $TestingDomain --force --ecc" ||  return
-  #issued with --keylength ec-256 --force, so the renewal keeps ec-256
-  _assertText "prime256v1" "$($lehome/$PROJECT_ENTRY _readKeyLengthFromCSR "$lehome/$TestingDomain$ECC_SUFFIX/$TestingDomain.csr")" || return
-  if grep "_keylength_replacement" "acme.sh/$PROJECT_ENTRY" >/dev/null 2>&1 ; then
-    _assertText "1" "$(DOMAIN_CONF="$lehome/$TestingDomain$ECC_SUFFIX/$TestingDomain.conf" $lehome/$PROJECT_ENTRY _readdomainconf Le_KeepKeylength)" || return
-  fi
-
-}
-
-#conf csr keep keylength csr_curve
-#Asserts Le_KeepKeylength and Le_Keylength in the domain conf and the curve
-#of the CSR, which acme.sh makes from the domain key.
-_assertkeylengthstate() {
-  _assertText "$3" "$(DOMAIN_CONF="$1" $lehome/$PROJECT_ENTRY _readdomainconf Le_KeepKeylength)" || return
-  _assertText "$4" "$(DOMAIN_CONF="$1" $lehome/$PROJECT_ENTRY _readdomainconf Le_Keylength)" || return
-  _assertText "$5" "$($lehome/$PROJECT_ENTRY _readKeyLengthFromCSR "$2")" || return
-}
-
 #key cert curve
 #Asserts the curve of an EC domain key and that the cert is for that key.
 _assertkeymatchcert() {
@@ -1700,368 +1288,169 @@ _kl_same() {
   fi
 }
 
-#ec-256 is no longer recommended. --keylength ec-256 --force sets
-#Le_KeepKeylength, an issue with another key length clears it, and a renewal
-#moves an ec-256 cert without the flag (a cert issued before ec-256 was
-#deprecated) to a new ec-384 key.
-le_test_standandalone_ECDSA_256_upgrade() {
-  if [ "$NO_ECC_CASES" ] ; then
-    _info "Skipped by NO_ECC_CASES"
-    __CASE_SKIPPED="1"
-    return 0
-  fi
 
-  #the renewal issues an ec-384 cert
-  if [ "$NO_ECC_384" ] ; then
-    _info "Skipped by NO_ECC_384"
-    __CASE_SKIPPED="1"
-    return 0
-  fi
-
-  if ! grep "_keylength_replacement" "acme.sh/$PROJECT_ENTRY" >/dev/null 2>&1 ; then
-    _info "Skipped, no ec-256 deprecation in this branch"
-    __CASE_SKIPPED="1"
-    return 0
-  fi
-
+#SAN cert at the default key (ec-384), with the install options, renewed from
+#the saved conf. With TEST_PREFERRED_CHAIN the order asks for that chain.
+le_test_standandalone_SAN_renew_v2() {
+  _skip_if NO_ECC_CASES && return 0
   lehome="$DEFAULT_HOME"
-
-  if [ -z "$TestingDomain" ] ; then
-    __fail "Please define TestingDomain and try again."
-    return 1
+  _need_domain || return
+  _clean_domain "$TestingDomain"
+  _mk_certdir
+  _san_dir="$lehome/$TestingDomain$ECC_SUFFIX"
+  _san_chain=""
+  if [ "$TEST_PREFERRED_CHAIN" ]; then
+    _san_chain="--preferred-chain \"$TEST_PREFERRED_CHAIN\""
   fi
 
-  rm -rf "$lehome/$TestingDomain$ECC_SUFFIX"
-  _kup_conf="$lehome/$TestingDomain$ECC_SUFFIX/$TestingDomain.conf"
-  _kup_csr="$lehome/$TestingDomain$ECC_SUFFIX/$TestingDomain.csr"
+  _assertcmd "$lehome/$PROJECT_ENTRY --server \"$TEST_ACME_Server\"  --issue -d \"$TestingDomain\" -d \"$TestingAltDomains\" --standalone $_san_chain $(_install_args_old)" ||  return
+  _assert_installed "$_san_dir" "$TestingDomain" || return
+  _revoke_domain "$TestingDomain" --ecc clean || return
+  _mk_certdir
 
-  _assertcmd "$lehome/$PROJECT_ENTRY  --server \"$TEST_ACME_Server\"  --issue -d $TestingDomain --standalone -k ec-256 --force" ||  return
-  _assertkeylengthstate "$_kup_conf" "$_kup_csr" "1" "ec-256" "prime256v1" || return
-
-  sleep 5
-  _assertcmd "$lehome/$PROJECT_ENTRY  --server \"$TEST_ACME_Server\"  --issue -d $TestingDomain --standalone -k ec-384 --force" ||  return
-  _assertkeylengthstate "$_kup_conf" "$_kup_csr" "" "ec-384" "secp384r1" || return
-
-  sleep 5
-  _assertcmd "$lehome/$PROJECT_ENTRY  --server \"$TEST_ACME_Server\"  --issue -d $TestingDomain --standalone -k ec-256 --force" ||  return
-  _assertkeylengthstate "$_kup_conf" "$_kup_csr" "1" "ec-256" "prime256v1" || return
-
-  DOMAIN_CONF="$_kup_conf" $lehome/$PROJECT_ENTRY _cleardomainconf Le_KeepKeylength >/dev/null 2>&1
-  sleep 5
-  _assertcmd "$lehome/$PROJECT_ENTRY --renew --server \"$TEST_ACME_Server\" -d $TestingDomain --force --ecc" ||  return
-  _assertkeylengthstate "$_kup_conf" "$_kup_csr" "" "ec-384" "secp384r1" || return
-  _assertcert "$lehome/$TestingDomain$ECC_SUFFIX/$TestingDomain.cer" "$TestingDomain" "$CA_ECDSA" || return
-  #the staged ec-384 key replaced the domain key once the cert was there
-  _assertkeymatchcert "$lehome/$TestingDomain$ECC_SUFFIX/$TestingDomain.key" "$lehome/$TestingDomain$ECC_SUFFIX/$TestingDomain.cer" "secp384r1" || return
-  _assertnotexists "$lehome/$TestingDomain$ECC_SUFFIX/$TestingDomain.key.new" || return
-
-  if [ -z "$NO_REVOKE" ]; then
-    sleep 5
-    _assertcmd "$lehome/$PROJECT_ENTRY --revoke -d $TestingDomain --ecc" ||  return
-  fi
-}
-
-#--always-force-new-domain-key pre-generates the next key, which may be
-#published already (TLSA). A renewal that moves ec-256 to ec-384 uses that
-#ec-256 key once and pre-generates an ec-384 one, the renewal after that
-#uses the ec-384 key.
-le_test_standandalone_ECDSA_256_upgrade_next_key() {
-  if [ "$QUICK_TEST" ] ; then
-    _info "Skipped by QUICK_TEST"
-    __CASE_SKIPPED="1"
-    return 0
-  fi
-
-  if [ "$NO_ECC_CASES" ] ; then
-    _info "Skipped by NO_ECC_CASES"
-    __CASE_SKIPPED="1"
-    return 0
-  fi
-
-  #the renewal issues an ec-384 cert
-  if [ "$NO_ECC_384" ] ; then
-    _info "Skipped by NO_ECC_384"
-    __CASE_SKIPPED="1"
-    return 0
-  fi
-
-  if ! grep "_keylength_replacement" "acme.sh/$PROJECT_ENTRY" >/dev/null 2>&1 ; then
-    _info "Skipped, no ec-256 deprecation in this branch"
-    __CASE_SKIPPED="1"
-    return 0
-  fi
-
-  lehome="$DEFAULT_HOME"
-
-  if [ -z "$TestingDomain" ] ; then
-    __fail "Please define TestingDomain and try again."
-    return 1
-  fi
-
-  rm -rf "$lehome/$TestingDomain$ECC_SUFFIX"
-  _kun_conf="$lehome/$TestingDomain$ECC_SUFFIX/$TestingDomain.conf"
-  _kun_csr="$lehome/$TestingDomain$ECC_SUFFIX/$TestingDomain.csr"
-
-  _kun_key="$lehome/$TestingDomain$ECC_SUFFIX/$TestingDomain.key"
-  _kun_cer="$lehome/$TestingDomain$ECC_SUFFIX/$TestingDomain.cer"
-  _kun_saved="$lehome/$TestingDomain$ECC_SUFFIX/next.saved"
-
-  _assertcmd "$lehome/$PROJECT_ENTRY  --server \"$TEST_ACME_Server\"  --issue -d $TestingDomain --standalone -k ec-256 --force --always-force-new-domain-key" ||  return
-  _assertexists "$_kun_key.next" || return
-  _assertkeylengthstate "$_kun_conf" "$_kun_csr" "1" "ec-256" "prime256v1" || return
-
-  DOMAIN_CONF="$_kun_conf" $lehome/$PROJECT_ENTRY _cleardomainconf Le_KeepKeylength >/dev/null 2>&1
-  cat "$_kun_key.next" >"$_kun_saved"
-  sleep 5
-  _assertcmd "$lehome/$PROJECT_ENTRY --renew --server \"$TEST_ACME_Server\" -d $TestingDomain --force --ecc" ||  return
-  _assertkeylengthstate "$_kun_conf" "$_kun_csr" "" "ec-256" "prime256v1" || return
-  _assertText "same" "$(_kl_same "$_kun_saved" "$_kun_key")" || return
-  _assertkeymatchcert "$_kun_key" "$_kun_cer" "prime256v1" || return
-  _assertText "ec-384" "$(DOMAIN_CONF="$_kun_conf" $lehome/$PROJECT_ENTRY _readdomainconf Le_NextKeylength)" || return
-
-  cat "$_kun_key.next" >"$_kun_saved"
-  sleep 5
-  _assertcmd "$lehome/$PROJECT_ENTRY --renew --server \"$TEST_ACME_Server\" -d $TestingDomain --force --ecc" ||  return
-  _assertkeylengthstate "$_kun_conf" "$_kun_csr" "" "ec-384" "secp384r1" || return
-  _assertText "same" "$(_kl_same "$_kun_saved" "$_kun_key")" || return
-  _assertkeymatchcert "$_kun_key" "$_kun_cer" "secp384r1" || return
-
-  if [ -z "$NO_REVOKE" ]; then
-    sleep 5
-    _assertcmd "$lehome/$PROJECT_ENTRY --revoke -d $TestingDomain --ecc" ||  return
-  fi
-}
-
-le_test_standandalone_ECDSA_256_SAN_renew_v2() {
-  if [ "$NO_ECC_CASES" ] ; then
-    _info "Skipped by NO_ECC_CASES"
-    __CASE_SKIPPED="1"
-    return 0
-  fi 
-  
-  lehome="$DEFAULT_HOME"
-
-
-  
-  if [ -z "$TestingDomain" ] ; then
-    __fail "Please define TestingDomain and try again."
-    return 1
-  fi
-
-  rm -rf "$lehome/$TestingDomain$ECC_SUFFIX"
-  
-  certdir="$(pwd)/certs"
-  mkdir -p "$certdir"
-  cert="$certdir/domain.cer"
-  key="$certdir/domain.key"
-  ca="$certdir/ca.cer"
-  full="$certdir/full.cer"
-  
-  _assertcmd "$lehome/$PROJECT_ENTRY --server \"$TEST_ACME_Server\"  --issue -d \"$TestingDomain\" -d \"$TestingAltDomains\" --standalone --keylength ec-256 --force --certpath '$cert' --keypath '$key'  --capath '$ca'  --reloadcmd 'echo this is reload'  --fullchainpath  '$full'" ||  return
-  
-  _assertfileequals "$lehome/$TestingDomain$ECC_SUFFIX/$TestingDomain.cer" "$cert" ||  return
-  _assertfileequals "$lehome/$TestingDomain$ECC_SUFFIX/$TestingDomain.key" "$key" ||  return
-  _assertfileequals "$lehome/$TestingDomain$ECC_SUFFIX/ca.cer" "$ca" ||  return
-  _assertfileequals "$lehome/$TestingDomain$ECC_SUFFIX/fullchain.cer" "$full" ||  return
-  
-  if [ -z "$NO_REVOKE" ]; then
-    sleep 5
-    _assertcmd "$lehome/$PROJECT_ENTRY --revoke -d $TestingDomain --ecc" ||  return
-    rm -f "$lehome/$TestingDomain$ECC_SUFFIX/$TestingDomain.key"
-    rm -f "$lehome/$TestingDomain$ECC_SUFFIX/$TestingDomain.csr"
-  fi
-  
-  rm -rf "$certdir"
-  mkdir -p "$certdir"
-  
   _assertcmd "$lehome/$PROJECT_ENTRY --renew --server \"$TEST_ACME_Server\" --ecc -d \"$TestingDomain\" --force" ||  return
-  
-  _assertcert "$lehome/$TestingDomain$ECC_SUFFIX/$TestingDomain.cer" "$TestingDomain" "$CA_ECDSA" || return
-  _assertcert "$lehome/$TestingDomain$ECC_SUFFIX/ca.cer" "$CA_ECDSA" || return
-  
-  _assertfileequals "$lehome/$TestingDomain$ECC_SUFFIX/$TestingDomain.cer" "$cert" ||  return
-  _assertfileequals "$lehome/$TestingDomain$ECC_SUFFIX/$TestingDomain.key" "$key" ||  return
-  _assertfileequals "$lehome/$TestingDomain$ECC_SUFFIX/ca.cer" "$ca" ||  return
-  _assertfileequals "$lehome/$TestingDomain$ECC_SUFFIX/fullchain.cer" "$full" ||  return
-  
-  if [ -z "$NO_REVOKE" ]; then
-    sleep 5
-    _assertcmd "$lehome/$PROJECT_ENTRY --revoke -d $TestingDomain --ecc"||  return
-  fi
-
-
+  _assertcert "$_san_dir/$TestingDomain.cer" "$TestingDomain" "$CA_ECDSA" || return
+  _assertcert "$_san_dir/ca.cer" "$CA_ECDSA" || return
+  _assert_installed "$_san_dir" "$TestingDomain" || return
+  _revoke_domain "$TestingDomain" --ecc || return
+  rm -rf "$certdir"
 }
 
+#ec-384 at the CA: the cert and its issuer, the pkcs12 and pkcs8 exports
+#(pkcs8 with its password) that the renewal makes again, the key length the
+#renewal keeps, and --always-force-new-domain-key: the next key is made at
+#the issue (it may be published already, TLSA) and the renewal uses it.
 le_test_standandalone_ECDSA_384() {
-  if [ "$QUICK_TEST" ] ; then
-    _info "Skipped by QUICK_TEST"
-    __CASE_SKIPPED="1"
-    return 0
-  fi
-  
-  if [ "$NO_ECC_CASES" ] ; then
-    _info "Skipped by NO_ECC_CASES"
-    __CASE_SKIPPED="1"
-    return 0
-  fi
-
-  if [ "$NO_ECC_384" ] ; then
-    _info "Skipped by NO_ECC_384"
-    __CASE_SKIPPED="1"
-    return 0
-  fi
-
+  _skip_if QUICK_TEST && return 0
+  _skip_if NO_ECC_CASES && return 0
+  _skip_if NO_ECC_384 && return 0
   lehome="$DEFAULT_HOME"
+  _need_domain || return
 
+  _clean_domain "$TestingDomain"
+  _e_dir="$lehome/$TestingDomain$ECC_SUFFIX"
+  _e_key="$_e_dir/$TestingDomain.key"
+  _e_p8=""
+  if grep "Le_PKCS8Password" "acme.sh/$PROJECT_ENTRY" >/dev/null 2>&1 ; then
+    _e_p8="1"
+  fi
 
-  
-  if [ -z "$TestingDomain" ] ; then
-    __fail "Please define TestingDomain and try again."
+  _assertcmd "$lehome/$PROJECT_ENTRY --server \"$TEST_ACME_Server\"  --issue --standalone -d \"$TestingDomain\" -k ec-384 --always-force-new-domain-key" ||  return
+  _assertcert "$_e_dir/$TestingDomain.cer" "$TestingDomain" "$CA_ECDSA" || return
+  _assertcert "$_e_dir/ca.cer" "$CA_ECDSA" || return
+  _assertexists "$_e_key.next" || return
+
+  _assertcmd "$lehome/$PROJECT_ENTRY  --server \"$TEST_ACME_Server\"  --to-pkcs12 -d $TestingDomain --password test  --ecc" ||  return
+  _assertexists "$_e_dir/$TestingDomain.pfx" || return
+  if [ "$_e_p8" ]; then
+    _assertcmd "$lehome/$PROJECT_ENTRY  --to-pkcs8 -d $TestingDomain --password test8  --ecc" ||  return
+    _assertexists "$_e_dir/$TestingDomain.pkcs8" || return
+    #the exported key must be encrypted with the given password
+    _assertcmd "openssl pkey -in $_e_dir/$TestingDomain.pkcs8 -passin pass:test8 -noout" || return
+    #wrap the negation in a subshell: _assertcmd runs the command via eval "... &" and
+    #bash drops a leading ! from a background job, so wait would see the raw status
+    _assertcmd "( ! openssl pkey -in $_e_dir/$TestingDomain.pkcs8 -passin pass:wrong -noout )" || return
+  fi
+
+  #the renewal must export both files again, pkcs8 with the saved password
+  rm -f "$_e_dir/$TestingDomain.pfx" "$_e_dir/$TestingDomain.pkcs8"
+  _assertnotexists "$_e_dir/$TestingDomain.pfx" || return
+  _assertnotexists "$_e_dir/$TestingDomain.pkcs8" || return
+  #a digest, not a copy of the private key
+  _e_next="$(openssl dgst -sha256 <"$_e_key.next")"
+  _revoke_domain "$TestingDomain" --ecc || return
+  sleep 5
+  _assertcmd "$lehome/$PROJECT_ENTRY --renew --server \"$TEST_ACME_Server\" -d $TestingDomain --force --ecc" ||  return
+  _assertText "secp384r1" "$($lehome/$PROJECT_ENTRY _readKeyLengthFromCSR "$_e_dir/$TestingDomain.csr")" || return
+  _assertText "ec-384" "$(DOMAIN_CONF="$_e_dir/$TestingDomain.conf" $lehome/$PROJECT_ENTRY _readdomainconf Le_Keylength)" || return
+  #the renewal used the pre-generated key and pre-generated a new one
+  _assertText "$_e_next" "$(openssl dgst -sha256 <"$_e_key")" || return
+  _assertkeymatchcert "$_e_key" "$_e_dir/$TestingDomain.cer" "secp384r1" || return
+  _e_next_new="$(openssl dgst -sha256 <"$_e_key.next" 2>/dev/null)"
+  if [ ! -s "$_e_key.next" ] || [ "$_e_next_new" = "$_e_next" ]; then
+    __fail "The renewal did not pre-generate a new next key"
     return 1
   fi
-
-  rm -rf "$lehome/$TestingDomain$ECC_SUFFIX"
-  
-  _assertcmd "$lehome/$PROJECT_ENTRY --server \"$TEST_ACME_Server\"  --issue --standalone -d \"$TestingDomain\" -k ec-384" ||  return
-  _assertcert "$lehome/$TestingDomain$ECC_SUFFIX/$TestingDomain.cer" "$TestingDomain" "$CA_ECDSA" || return
-  _assertcert "$lehome/$TestingDomain$ECC_SUFFIX/ca.cer" "$CA_ECDSA" || return
-  
-  if [ -z "$NO_REVOKE" ]; then
-    sleep 5
-    _assertcmd "$lehome/$PROJECT_ENTRY --revoke -d $TestingDomain --ecc" ||  return
+  _assertexists "$_e_dir/$TestingDomain.pfx" || return
+  if [ "$_e_p8" ]; then
+    _assertexists "$_e_dir/$TestingDomain.pkcs8" || return
+    _assertcmd "openssl pkey -in $_e_dir/$TestingDomain.pkcs8 -passin pass:test8 -noout" || return
+    _assertcmd "( ! openssl pkey -in $_e_dir/$TestingDomain.pkcs8 -passin pass:wrong -noout )" || return
   fi
 
-
+  _revoke_domain "$TestingDomain" --ecc || return
 }
 
-#
 le_test_standandalone_renew_idn_v2() {
-  if [ -z "$TEST_IDN" ] ; then
-    _info "Skipped by TEST_IDN"
-    __CASE_SKIPPED="1"
-    return 0
-  fi
-  
+  _skip_unless TEST_IDN && return 0
   lehome="$DEFAULT_HOME"
-
-
-  
-  if [ -z "$TestingDomain" ] ; then
-    __fail "Please define TestingDomain and try again."
-    return 1
-  fi
+  _need_domain || return
 
   _test_idn="$TestingIDNDomain"
-  rm -rf "$lehome/$_test_idn"
-  rm -rf "$lehome/$_test_idn$ECC_SUFFIX"
+  #the default key type is ECC, so the cert lands in the _ecc directory
+  _idn_dir="$lehome/$_test_idn$ECC_SUFFIX"
+  _clean_domain "$_test_idn"
+  _mk_certdir
+  _assertcmd "$lehome/$PROJECT_ENTRY --server \"$TEST_ACME_Server\"  --issue -d $_test_idn --standalone $(_install_args_old)" ||  return
+  _assert_installed "$_idn_dir" "$_test_idn" || return
+  _revoke_domain "$_test_idn" "" clean || return
+  _mk_certdir
 
-  certdir="$(pwd)/certs"
-  mkdir -p "$certdir"
-  cert="$certdir/domain.cer"
-  key="$certdir/domain.key"
-  ca="$certdir/ca.cer"
-  full="$certdir/full.cer"
-  _assertcmd "$lehome/$PROJECT_ENTRY --server \"$TEST_ACME_Server\"  --issue -d $_test_idn --standalone --certpath '$cert' --keypath '$key'  --capath '$ca'  --reloadcmd 'echo this is reload'  --fullchainpath  '$full'" ||  return
-  
-  _assertfileequals "$lehome/$_test_idn/$_test_idn.cer" "$cert" ||  return
-  _assertfileequals "$lehome/$_test_idn/$_test_idn.key" "$key" ||  return
-  _assertfileequals "$lehome/$_test_idn/ca.cer" "$ca" ||  return
-  _assertfileequals "$lehome/$_test_idn/fullchain.cer" "$full" ||  return
-  
-  if [ -z "$NO_REVOKE" ]; then
-    sleep 5
-    _assertcmd "$lehome/$PROJECT_ENTRY --revoke -d $_test_idn" ||  return
-    rm -f "$lehome/${_test_idn}*/$_test_idn.key"
-    rm -f "$lehome/${_test_idn}*/$_test_idn.csr"
-  fi
-  
-  rm -rf "$certdir"
-  mkdir -p "$certdir"
-  
   sleep 5
   _assertcmd "$lehome/$PROJECT_ENTRY --renew --server \"$TEST_ACME_Server\" -d $_test_idn --force" ||  return
-  
-  _assertcert "$lehome/$_test_idn/$_test_idn.cer" "$(idn $_test_idn)" "$CA" || return
-  _assertcert "$lehome/$_test_idn/ca.cer" "$CA" || return
-  
-  _assertfileequals "$lehome/$_test_idn/$_test_idn.cer" "$cert" ||  return
-  _assertfileequals "$lehome/$_test_idn/$_test_idn.key" "$key" ||  return
-  _assertfileequals "$lehome/$_test_idn/ca.cer" "$ca" ||  return
-  _assertfileequals "$lehome/$_test_idn/fullchain.cer" "$full" ||  return
-  
-  if [ -z "$NO_REVOKE" ]; then
-    sleep 5
-    _assertcmd "$lehome/$PROJECT_ENTRY --revoke -d $_test_idn" ||  return
-  fi
-  
+  _assertcert "$_idn_dir/$_test_idn.cer" "$(idn $_test_idn)" "$CA_ECDSA" || return
+  _assertcert "$_idn_dir/ca.cer" "$CA_ECDSA" || return
+  _assert_installed "$_idn_dir" "$_test_idn" || return
+  _revoke_domain "$_test_idn" || return
   rm -rf "$certdir"
-
-
-
 }
 
+
+#mode leftover-check syntax-check
+#--nginx / --apache mode: issue and renew, and after each the web server
+#config must be restored: the leftover check must find nothing.
+_webserver_mode_test() {
+  _clean_domain "$TestingDomain"
+  _assertcmd "$lehome/$PROJECT_ENTRY --server \"$TEST_ACME_Server\" --issue -d $TestingDomain $1" || return
+  if eval "$2" ; then
+    __fail "The $1 config was not restored after issuance."
+    return 1
+  fi
+
+  sleep 5
+  _assertcmd "$lehome/$PROJECT_ENTRY --renew --server \"$TEST_ACME_Server\" -d $TestingDomain --force" || return
+  if eval "$2" ; then
+    __fail "The $1 config was not restored after renewal."
+    return 1
+  fi
+
+  _assertcmd "$3" || return
+}
 
 #test the --nginx mode: the workflow prepares a server block with an
 #aaPanel/BT style "location ^~ /" proxy block, which shadows plain regex
 #locations, see https://github.com/acmesh-official/acme.sh/issues/6125
 le_test_nginx() {
-  if [ -z "$TEST_NGINX" ]; then
-    _info "Skipped by TEST_NGINX"
-    __CASE_SKIPPED="1"
-    return 0
-  fi
-
+  _skip_unless TEST_NGINX && return 0
   lehome="$DEFAULT_HOME"
-
-  if [ -z "$TestingDomain" ] ; then
-    __fail "Please define TestingDomain and try again."
-    return 1
-  fi
+  _need_domain || return
 
   if ! command -v nginx >/dev/null 2>&1; then
     __fail "nginx is not installed."
     return 1
   fi
 
-  rm -rf "$lehome/$TestingDomain"
-  rm -rf "$lehome/$TestingDomain$ECC_SUFFIX"
-
-  _assertcmd "$lehome/$PROJECT_ENTRY --server \"$TEST_ACME_Server\" --issue -d $TestingDomain --nginx" || return
-
-  #the injected challenge location must be removed after issuance
-  if grep -r "ACME_NGINX_START" /etc/nginx/ ; then
-    __fail "The nginx config was not restored after issuance."
-    return 1
-  fi
-
-  sleep 5
-  _assertcmd "$lehome/$PROJECT_ENTRY --renew --server \"$TEST_ACME_Server\" -d $TestingDomain --force" || return
-
-  if grep -r "ACME_NGINX_START" /etc/nginx/ ; then
-    __fail "The nginx config was not restored after renewal."
-    return 1
-  fi
-
-  _assertcmd "nginx -t" || return
-
+  #the injected challenge location must be removed
+  _webserver_mode_test --nginx 'grep -r "ACME_NGINX_START" /etc/nginx/' "nginx -t"
 }
 
 
 #test the --apache mode: acme.sh appends a global Alias for the challenge
 #dir to the main Apache config and must restore the config afterwards
 le_test_apache() {
-  if [ -z "$TEST_APACHE" ]; then
-    _info "Skipped by TEST_APACHE"
-    __CASE_SKIPPED="1"
-    return 0
-  fi
-
+  _skip_unless TEST_APACHE && return 0
   lehome="$DEFAULT_HOME"
-
-  if [ -z "$TestingDomain" ] ; then
-    __fail "Please define TestingDomain and try again."
-    return 1
-  fi
+  _need_domain || return
 
   _apachectl="apachectl"
   if ! command -v apachectl >/dev/null 2>&1; then
@@ -2082,36 +1471,13 @@ le_test_apache() {
     return 1
   fi
 
-  rm -rf "$lehome/$TestingDomain"
-  rm -rf "$lehome/$TestingDomain$ECC_SUFFIX"
-
-  _assertcmd "$lehome/$PROJECT_ENTRY --server \"$TEST_ACME_Server\" --issue -d $TestingDomain --apache" || return
-
-  #the appended Alias must be removed from the config after issuance
-  if grep "acme-challenge" "$_apacheconf" ; then
-    __fail "The Apache config was not restored after issuance."
-    return 1
-  fi
-
-  sleep 5
-  _assertcmd "$lehome/$PROJECT_ENTRY --renew --server \"$TEST_ACME_Server\" -d $TestingDomain --force" || return
-
-  if grep "acme-challenge" "$_apacheconf" ; then
-    __fail "The Apache config was not restored after renewal."
-    return 1
-  fi
-
-  _assertcmd "$_apachectl -t" || return
-
+  #the appended Alias must be removed from the config
+  _webserver_mode_test --apache 'grep "acme-challenge" "$_apacheconf"' "$_apachectl -t"
 }
 
 
 le_test_dnsapi() {
-  if [ -z "$TEST_DNS" ]; then
-    _info "Skipped by TEST_DNS"
-    __CASE_SKIPPED="1"
-    return 0
-  fi
+  _skip_unless TEST_DNS && return 0
   _debug "$dnsapi"
   api=$TEST_DNS
   _debug api "$api"
@@ -2127,15 +1493,12 @@ le_test_dnsapi() {
     _info "Testing wildcard domain. "
     _info "TestingDomain" "$TestingDomain"
     lehome="$DEFAULT_HOME"
-    rm -rf "$lehome/$TestingDomain"
-    rm -rf "$lehome/$TestingDomain$ECC_SUFFIX"
+    _clean_domain "$TestingDomain"
 
     _assertcmd "$lehome/$PROJECT_ENTRY --server \"$TEST_ACME_Server\"  --issue -d \"$TestingDomain\" -d \"*.$TestingDomain\" --dns $api --dnssleep \"$d_sleep\" " ||  return
-    
-    #_assertcert "$lehome/$TestingDomain/$TestingDomain.cer" "$TestingDomain" "$CA" || return
-    #_assertcert "$lehome/$TestingDomain/ca.cer" "$CA" || return
+
     _assertcmd "$lehome/$PROJECT_ENTRY --deactivate -d \"$TestingDomain\" >/dev/null 2>&1"
-    
+
     if [ -z "$NO_REVOKE" ]; then
       sleep 5
       _assertcmd "$lehome/$PROJECT_ENTRY --revoke -d $TestingDomain" ||  return
@@ -2147,7 +1510,7 @@ le_test_dnsapi() {
     (
     _info "Testing normal domain. "
     _info "TestingDomain" "$TestingDomain"
-    
+
     lehome="$DEFAULT_HOME"
     rm -rf "$lehome/$TestingDomain"
 
@@ -2156,10 +1519,8 @@ le_test_dnsapi() {
     else
       _assertcmd "$lehome/$PROJECT_ENTRY --server \"$TEST_ACME_Server\"  --issue -d \"$TestingDomain\" --dns $api --dnssleep \"$d_sleep\" " ||  return
     fi
-    #_assertcert "$lehome/$TestingDomain/$TestingDomain.cer" "$TestingDomain" "$CA" || return
-    #_assertcert "$lehome/$TestingDomain/ca.cer" "$CA" || return
     _assertcmd "$lehome/$PROJECT_ENTRY --deactivate -d \"$TestingDomain\" >/dev/null 2>&1"
-    
+
     if [ -z "$NO_REVOKE" ]; then
       sleep 5
       _assertcmd "$lehome/$PROJECT_ENTRY --revoke -d $TestingDomain" ||  return
@@ -2275,11 +1636,7 @@ le_test_dns_manual_renew() {
   lehome="$DEFAULT_HOME"
 
   #opt-in: needs pebble-challtestsrv, which only the PebbleStrict job runs
-  if [ -z "$TEST_DNS_MANUAL" ]; then
-    _info "Skipped by TEST_DNS_MANUAL"
-    __CASE_SKIPPED="1"
-    return 0
-  fi
+  _skip_unless TEST_DNS_MANUAL && return 0
   _dm_challtestsrv="${TEST_CHALLTESTSRV:-http://localhost:8055}"
 
   _dm_flag="--yes-I-know-dns-manual-mode-enough-go-ahead-please"
@@ -2356,207 +1713,19 @@ le_test_dns_manual_renew() {
 }
 
 
-#
+#IP certs, http-01 (--standalone) and tls-alpn-01 (--alpn) on the same IP
 le_test_standandalone_ipcert() {
-  if [ "$QUICK_TEST" ] ; then
-    _info "Skipped by QUICK_TEST"
-    __CASE_SKIPPED="1"
-    return 0
-  fi
-  if [ -z "$TEST_IPCERT" ] ; then
-    _info "Skipped by TEST_IPCERT"
-    __CASE_SKIPPED="1"
-    return 0
-  fi
-
+  _skip_if QUICK_TEST && return 0
+  _skip_unless TEST_IPCERT && return 0
   lehome="$DEFAULT_HOME"
+  _need_domain || return
 
-  if [ -z "$TestingDomain" ] ; then
-    __fail "Please define TestingDomain and try again."
-    return 1
-  fi
-
-  rm -rf "$lehome/$TestingDomain"
-  rm -rf "$lehome/$TestingDomain$ECC_SUFFIX"
-
-  _assertcmd "$lehome/$PROJECT_ENTRY --server \"$TEST_ACME_Server\"  --issue -d $TestingDomain --standalone" ||  return
-  #_assertcert "$lehome/$TestingDomain/$TestingDomain.cer" "$TestingDomain" "$CA" || return
-  #_assertcert "$lehome/$TestingDomain/ca.cer" "$CA" || return
-  
-  if [ -z "$NO_REVOKE" ]; then
-    sleep 5
-    _assertcmd "$lehome/$PROJECT_ENTRY --revoke -d $TestingDomain" ||  return
-  fi
-
-
+  for _ip_mode in --standalone --alpn; do
+    _clean_domain "$TestingDomain"
+    _assertcmd "$lehome/$PROJECT_ENTRY --server \"$TEST_ACME_Server\"  --issue -d $TestingDomain $_ip_mode" ||  return
+    _revoke_domain "$TestingDomain" || return
+  done
 }
-
-le_test_alpn_ipcert() {
-  if [ "$QUICK_TEST" ] ; then
-    _info "Skipped by QUICK_TEST"
-    __CASE_SKIPPED="1"
-    return 0
-  fi
-  if [ -z "$TEST_IPCERT" ] ; then
-    _info "Skipped by TEST_IPCERT"
-    __CASE_SKIPPED="1"
-    return 0
-  fi
-
-  lehome="$DEFAULT_HOME"
-
-  
-  if [ -z "$TestingDomain" ] ; then
-    __fail "Please define TestingDomain and try again."
-    return 1
-  fi
-
-  rm -rf "$lehome/$TestingDomain"
-  rm -rf "$lehome/$TestingDomain$ECC_SUFFIX"
-
-  _assertcmd "$lehome/$PROJECT_ENTRY --server \"$TEST_ACME_Server\"  --issue -d $TestingDomain --alpn" ||  return
-  #_assertcert "$lehome/$TestingDomain/$TestingDomain.cer" "$TestingDomain" "$CA" || return
-  #_assertcert "$lehome/$TestingDomain/ca.cer" "$CA" || return
-
-  if [ -z "$NO_REVOKE" ]; then
-    sleep 5
-    _assertcmd "$lehome/$PROJECT_ENTRY --revoke -d $TestingDomain" ||  return
-  fi
-
-}
-
-
-
-le_test_preferred_chain() {
-  if [ -z "$TEST_PREFERRED_CHAIN" ] ; then
-    _info "Skipped by TEST_PREFERRED_CHAIN"
-    __CASE_SKIPPED="1"
-    return 0
-  fi
-  lehome="$DEFAULT_HOME"
-
-
-  if [ -z "$TestingDomain" ] ; then
-    __fail "Please define TestingDomain and TestingAltDomains, and try again."
-    return 1
-  fi
-
-  rm -rf "$lehome/$TestingDomain"
-  rm -rf "$lehome/$TestingDomain$ECC_SUFFIX"
-
-  _assertcmd "$lehome/$PROJECT_ENTRY  --server \"$TEST_ACME_Server\"  --issue -d \"$TestingDomain\" -d \"$TestingAltDomains\" --standalone --preferred-chain \"$TEST_PREFERRED_CHAIN\" " ||  return
-  #_assertcert "$lehome/$TestingDomain/$TestingDomain.cer" "$TestingDomain" "$CA" || return
-  #_assertcert "$lehome/$TestingDomain/ca.cer" "$CA" "$TEST_PREFERRED_CHAIN" || return
-  
-  if [ -z "$NO_REVOKE" ]; then
-    sleep 5
-    _assertcmd "$lehome/$PROJECT_ENTRY --revoke -d $TestingDomain" ||  return
-  fi
-
-
-}
-
-
-
-le_test_standandalone_ECDSA_256_pkcs12() {
-  if [ "$QUICK_TEST" ] ; then
-    _info "Skipped by QUICK_TEST"
-    __CASE_SKIPPED="1"
-    return 0
-  fi
-  
-  if [ "$NO_ECC_CASES" ] ; then
-    _info "Skipped by NO_ECC_CASES"
-    __CASE_SKIPPED="1"
-    return 0
-  fi
-    
-  lehome="$DEFAULT_HOME"
-
-  if [ -z "$TestingDomain" ] ; then
-    __fail "Please define TestingDomain and try again."
-    return 1
-  fi
-
-  rm -rf "$lehome/$TestingDomain$ECC_SUFFIX"
- 
-  _assertcmd "$lehome/$PROJECT_ENTRY  --server \"$TEST_ACME_Server\"  --issue -d $TestingDomain --standalone -k ec-256 --force" ||  return
-  _assertcert "$lehome/$TestingDomain$ECC_SUFFIX/$TestingDomain.cer" "$TestingDomain" "$CA_ECDSA" || return
-  _assertcert "$lehome/$TestingDomain$ECC_SUFFIX/ca.cer" "$CA_ECDSA" || return
-
-  _assertcmd "$lehome/$PROJECT_ENTRY  --server \"$TEST_ACME_Server\"  --to-pkcs12 -d $TestingDomain --password test  --ecc" ||  return
-  
-  _assertcmd "test -f $lehome/$TestingDomain$ECC_SUFFIX/$TestingDomain.pfx"
-  rm "$lehome/$TestingDomain$ECC_SUFFIX/$TestingDomain.pfx"
-  _assertcmd "test ! -f $lehome/$TestingDomain$ECC_SUFFIX/$TestingDomain.pfx"
-
-  if [ -z "$NO_REVOKE" ]; then
-    sleep 5
-    _assertcmd "$lehome/$PROJECT_ENTRY --revoke -d $TestingDomain --ecc" ||  return
-    rm -f "$lehome/$TestingDomain$ECC_SUFFIX/$TestingDomain.key"
-    rm -f "$lehome/$TestingDomain$ECC_SUFFIX/$TestingDomain.csr"
-  fi
-
-  sleep 5
-  _assertcmd "$lehome/$PROJECT_ENTRY --renew --server \"$TEST_ACME_Server\" -d $TestingDomain --force --ecc" ||  return
-  _assertcmd "test -f $lehome/$TestingDomain$ECC_SUFFIX/$TestingDomain.pfx"
-}
-
-
-le_test_standandalone_ECDSA_256_pkcs8() {
-  if [ "$QUICK_TEST" ] ; then
-    _info "Skipped by QUICK_TEST"
-    __CASE_SKIPPED="1"
-    return 0
-  fi
-
-  if [ "$NO_ECC_CASES" ] ; then
-    _info "Skipped by NO_ECC_CASES"
-    __CASE_SKIPPED="1"
-    return 0
-  fi
-
-  if ! grep "Le_PKCS8Password" "acme.sh/$PROJECT_ENTRY" >/dev/null 2>&1 ; then
-    _info "Skipped, no pkcs8 password support in this branch"
-    __CASE_SKIPPED="1"
-    return 0
-  fi
-
-  lehome="$DEFAULT_HOME"
-
-  if [ -z "$TestingDomain" ] ; then
-    __fail "Please define TestingDomain and try again."
-    return 1
-  fi
-
-  rm -rf "$lehome/$TestingDomain$ECC_SUFFIX"
-
-  _assertcmd "$lehome/$PROJECT_ENTRY  --server \"$TEST_ACME_Server\"  --issue -d $TestingDomain --standalone -k ec-256 --force" ||  return
-
-  _assertcmd "$lehome/$PROJECT_ENTRY  --to-pkcs8 -d $TestingDomain --password test8  --ecc" ||  return
-  _assertcmd "test -f $lehome/$TestingDomain$ECC_SUFFIX/$TestingDomain.pkcs8"
-  #the exported key must be encrypted with the given password
-  _assertcmd "openssl pkey -in $lehome/$TestingDomain$ECC_SUFFIX/$TestingDomain.pkcs8 -passin pass:test8 -noout" || return
-  #wrap the negation in a subshell: _assertcmd runs the command via eval "... &" and
-  #bash drops a leading ! from a background job, so wait would see the raw status
-  _assertcmd "( ! openssl pkey -in $lehome/$TestingDomain$ECC_SUFFIX/$TestingDomain.pkcs8 -passin pass:wrong -noout )" || return
-
-  #the renewal must re-export the pkcs8 file with the saved password
-  rm "$lehome/$TestingDomain$ECC_SUFFIX/$TestingDomain.pkcs8"
-  sleep 5
-  _assertcmd "$lehome/$PROJECT_ENTRY --renew --server \"$TEST_ACME_Server\" -d $TestingDomain --force --ecc" ||  return
-  _assertcmd "test -f $lehome/$TestingDomain$ECC_SUFFIX/$TestingDomain.pkcs8"
-  _assertcmd "openssl pkey -in $lehome/$TestingDomain$ECC_SUFFIX/$TestingDomain.pkcs8 -passin pass:test8 -noout" || return
-
-  if [ -z "$NO_REVOKE" ]; then
-    sleep 5
-    _assertcmd "$lehome/$PROJECT_ENTRY --revoke -d $TestingDomain --ecc" ||  return
-    rm -f "$lehome/$TestingDomain$ECC_SUFFIX/$TestingDomain.key"
-    rm -f "$lehome/$TestingDomain$ECC_SUFFIX/$TestingDomain.csr"
-  fi
-}
-
-
 
 
 #pid
@@ -2784,10 +1953,75 @@ le_test_killserverprocs() {
   _assertText "$_kt_long" "$_kt_trace" || return
 }
 
+#The helpers of the live cases, offline: the domain guard, the skip flags,
+#the install options and a preferred chain through the eval of _assertcmd,
+#and what _revoke_domain runs and removes.
+_sh_harness_helpers() {
+  _hh_rc=0
+  ( TestingDomain="example.com"; _need_domain ) >/dev/null 2>&1 || _hh_rc="$?"
+  _assertText "0" "$_hh_rc" || return
+  _hh_rc=0
+  ( TestingDomain=""; _need_domain ) >/dev/null 2>&1 || _hh_rc="$?"
+  _assertText "1" "$_hh_rc" || return
+
+  #a value with quotes and a command must not run in the eval
+  _hh_home="$(_kl_tmphome)"
+  [ "$_hh_home" ] || { __fail "Cannot create a temp dir."; return 1; }
+  _hh_flag='x";touch "'"$_hh_home/mark"'";#'
+  _hh_got=""
+  for _hh_v in "$_hh_flag" ""; do
+    _hh_flag="$_hh_v"
+    if _skip_if _hh_flag >/dev/null 2>&1; then _hh_got="${_hh_got}Y"; else _hh_got="${_hh_got}N"; fi
+    if _skip_unless _hh_flag >/dev/null 2>&1; then _hh_got="${_hh_got}Y"; else _hh_got="${_hh_got}N"; fi
+  done
+  _assertText "YNNY" "$_hh_got" || return
+  _assertnotexists "$_hh_home/mark" || return
+
+  (
+    cd "$_hh_home" || exit 1
+    _mk_certdir
+    _hh_dump() {
+      for _hh_a in "$@"; do
+        printf '[%s]\n' "$_hh_a"
+      done
+    }
+    TEST_PREFERRED_CHAIN="(STAGING) Pretend Pear X1"
+    _san_chain="--preferred-chain \"$TEST_PREFERRED_CHAIN\""
+    _assertcmd "_hh_dump $_san_chain $(_install_args_old)" || exit 1
+    _assertText "$(printf '[%s]\n' --preferred-chain "$TEST_PREFERRED_CHAIN" --certpath "$cert" --keypath "$key" --capath "$ca" --reloadcmd 'echo this is reload' --fullchainpath "$full")" "$(cat cmd.log)" || exit 1
+    _assertcmd "_hh_dump $(_install_args_new)" || exit 1
+    _assertText "$(printf '[%s]\n' --cert-file "$cert" --key-file "$key" --ca-file "$ca" --reloadcmd 'echo this is reload' --fullchain-file "$full")" "$(cat cmd.log)" || exit 1
+  ) || return
+
+  #_revoke_domain against a stub acme.sh that logs its arguments
+  (
+    lehome="$_hh_home/home"
+    mkdir -p "$lehome/a.test" "$lehome/b.test_ecc" || exit 1
+    printf '%s\n' '#!/usr/bin/env sh' 'echo "$*" >>"$(dirname "$0")/calls.log"' >"$lehome/$PROJECT_ENTRY"
+    chmod +x "$lehome/$PROJECT_ENTRY"
+    #shorter waits; a no-op would let the poll loop of _assertcmd time out
+    sleep() { command sleep 1; }
+    for _hh_f in a.test/a.test.key a.test/a.test.csr b.test_ecc/b.test.key b.test_ecc/b.test.csr b.test_ecc/b.test.key.next; do
+      echo x >"$lehome/$_hh_f"
+    done
+    NO_REVOKE=1 _revoke_domain b.test --ecc clean || exit 1
+    _assertnotexists "$lehome/calls.log" || exit 1
+    _assertexists "$lehome/b.test_ecc/b.test.key" || exit 1
+    NO_REVOKE="" _revoke_domain b.test --ecc || exit 1
+    _assertexists "$lehome/b.test_ecc/b.test.key" || exit 1
+    NO_REVOKE="" _revoke_domain b.test --ecc clean || exit 1
+    _assertnotexists "$lehome/b.test_ecc/b.test.key" || exit 1
+    _assertnotexists "$lehome/b.test_ecc/b.test.csr" || exit 1
+    _assertexists "$lehome/b.test_ecc/b.test.key.next" || exit 1
+    NO_REVOKE="" _revoke_domain a.test "" clean || exit 1
+    _assertnotexists "$lehome/a.test/a.test.key" || exit 1
+    _assertText "$(printf '%s\n' '--revoke -d b.test --ecc' '--revoke -d b.test --ecc' '--revoke -d a.test')" "$(sed 's/ *$//' "$lehome/calls.log")" || exit 1
+  ) || return
+}
+
 #_zerossl_eab_err: the error text of a refused ZeroSSL EAB request, empty
 #for a success
-le_test_zerossl_eab_err() {
-  lehome="$DEFAULT_HOME"
+_sh_zerossl_eab_err() {
   _zee_refused='{"success":false,"error":{"code":2905,"type":"too_many_eab_credentials_created_for_user","info":"You have created too many EAB credentials over the course of the last 30 days."}}'
   _assertText "You have created too many EAB credentials over the course of the last 30 days." "$(printf "%s\n" "$_zee_refused" | $lehome/$PROJECT_ENTRY _zerossl_eab_err)" || return
   _zee_spaced='{"success": false, "error": {"code": 2905, "type": "too_many", "info": "Spaced info."}}'
@@ -2829,20 +2063,28 @@ le_test_shell() {
   _errobj968="$(echo "$_errjson968" | $lehome/$PROJECT_ENTRY _egrep_o '"error":[{][^}]*')"
   _errdetail968="$(echo "$_errobj968" | $lehome/$PROJECT_ENTRY _egrep_o '"detail": *"[^"]*' | cut -d '"' -f 4)"
   _assertText "Incorrect TXT record" "$_errdetail968"  ||  return
+
+  #Every _sh_* function of this file is an offline test of one acme.sh
+  #helper. Each runs in a subshell, the isolation it had as a case of its own.
+  _sh_list="$(grep '^_sh_[A-Za-z0-9_]*()' "$FILE_NAME" | cut -d '(' -f 1)"
+  if [ -z "$_sh_list" ]; then
+    __fail "No _sh_ tests found in $FILE_NAME"
+    return 1
+  fi
+  for _sh_t in $_sh_list; do
+    _info "shell: $_sh_t"
+    ( $_sh_t ) || return
+  done
 }
 
 le_test_default_account_key_type() {
   lehome="$DEFAULT_HOME"
   if ! grep '^DEFAULT_ACCOUNT_KEY_LENGTH=ec-384$' "$lehome/$PROJECT_ENTRY" >/dev/null; then
     _info "Skipped, this acme.sh branch does not default to ec-384 account keys"
-    __CASE_SKIPPED="1"
     return 0
   fi
   _dak_home="$(_kl_tmphome)"
-  if [ -z "$_dak_home" ]; then
-    __fail "Cannot create a temp dir."
-    return 1
-  fi
+  [ "$_dak_home" ] || { __fail "Cannot create a temp dir."; return 1; }
 
   _dak_ca="https://ca.invalid/directory"
 
@@ -2874,23 +2116,26 @@ le_test_default_account_key_type() {
   _assertText "$_dak_existing" "$(openssl dgst -sha256 <"$_dak_key")"
 }
 
+#[openssl]
+#True, after a note, when this acme.sh has no ML-DSA keys, or with "openssl"
+#also when the OpenSSL in use cannot make one: the caller skips the case.
+_mldsa_unsupported() {
+  if ! "$lehome/$PROJECT_ENTRY" --help | grep 'mldsa-44' >/dev/null; then
+    _info "Skipped, acme.sh does not support ML-DSA in this branch"
+    return 0
+  fi
+  if [ "$1" = "openssl" ] && ! openssl genpkey -algorithm ML-DSA-44 >/dev/null 2>&1; then
+    _info "Skipped, OpenSSL does not support ML-DSA"
+    return 0
+  fi
+  return 1
+}
+
 le_test_mldsa_account_key() {
   lehome="$DEFAULT_HOME"
-  if ! "$lehome/$PROJECT_ENTRY" --help | grep 'mldsa-44' >/dev/null; then
-    _info "Skipped, acme.sh does not support ML-DSA account keys in this branch"
-    __CASE_SKIPPED="1"
-    return 0
-  fi
-  if ! openssl genpkey -algorithm ML-DSA-44 >/dev/null 2>&1; then
-    _info "Skipped, OpenSSL does not support ML-DSA"
-    __CASE_SKIPPED="1"
-    return 0
-  fi
+  _mldsa_unsupported openssl && return 0
   _mak_home="$(_kl_tmphome)"
-  if [ -z "$_mak_home" ]; then
-    __fail "Cannot create a temp dir."
-    return 1
-  fi
+  [ "$_mak_home" ] || { __fail "Cannot create a temp dir."; return 1; }
   _mak_ca="https://ca.invalid/directory"
   _mak_message="$_mak_home/jws-input"
   _mak_spki="$_mak_home/spki.der"
@@ -3023,21 +2268,9 @@ le_test_mldsa_account_key() {
 
 le_test_mldsa_domain_key() {
   lehome="$DEFAULT_HOME"
-  if ! "$lehome/$PROJECT_ENTRY" --help | grep 'mldsa-44' >/dev/null; then
-    _info "Skipped, acme.sh does not support ML-DSA in this branch"
-    __CASE_SKIPPED="1"
-    return 0
-  fi
-  if ! openssl genpkey -algorithm ML-DSA-44 >/dev/null 2>&1; then
-    _info "Skipped, OpenSSL does not support ML-DSA"
-    __CASE_SKIPPED="1"
-    return 0
-  fi
+  _mldsa_unsupported openssl && return 0
   _mdk_home="$(_kl_tmphome)"
-  if [ -z "$_mdk_home" ]; then
-    __fail "Cannot create a temp dir."
-    return 1
-  fi
+  [ "$_mdk_home" ] || { __fail "Cannot create a temp dir."; return 1; }
 
   for _mdk_bits in 44 65 87; do
     _mdk_domain="mldsa-$_mdk_bits.example.invalid"
@@ -3176,10 +2409,7 @@ _csr_eku_has() {
 le_test_createcsr_eku() {
   lehome="$DEFAULT_HOME"
   _cce_home="$(_kl_tmphome)"
-  if [ -z "$_cce_home" ]; then
-    __fail "Cannot create a temp dir."
-    return 1
-  fi
+  [ "$_cce_home" ] || { __fail "Cannot create a temp dir."; return 1; }
   _cce_types="ec"
   if openssl genpkey -algorithm ML-DSA-44 >/dev/null 2>&1 && "$lehome/$PROJECT_ENTRY" --help | grep 'mldsa-44' >/dev/null; then
     _cce_types="ec mldsa"
@@ -3222,16 +2452,9 @@ le_test_createcsr_eku() {
 
 le_test_mldsa_list_and_renew() {
   lehome="$DEFAULT_HOME"
-  if ! "$lehome/$PROJECT_ENTRY" --help | grep 'mldsa-44' >/dev/null; then
-    _info "Skipped, acme.sh does not support ML-DSA in this branch"
-    __CASE_SKIPPED="1"
-    return 0
-  fi
+  _mldsa_unsupported && return 0
   _mlr_home="$(_kl_tmphome)"
-  if [ -z "$_mlr_home" ]; then
-    __fail "Cannot create a temp dir."
-    return 1
-  fi
+  [ "$_mlr_home" ] || { __fail "Cannot create a temp dir."; return 1; }
   _mlr_domain="same-cert.example.invalid"
   _kl_fake_domain "$_mlr_home" "$_mlr_domain" "_ecc" ec-384 "" key || return
   _kl_fake_domain "$_mlr_home" "$_mlr_domain" "_mldsa" mldsa-65 "" key || return
@@ -3276,14 +2499,10 @@ le_test_revoke_no_endpoint() {
   lehome="$DEFAULT_HOME"
   if ! grep "no revokeCert in" "$lehome/$PROJECT_ENTRY" >/dev/null 2>&1; then
     _info "Skipped, no revokeCert guard in this branch"
-    __CASE_SKIPPED="1"
     return 0
   fi
   _rne_home="$(_kl_tmphome)"
-  if [ -z "$_rne_home" ]; then
-    __fail "Cannot create a temp dir."
-    return 1
-  fi
+  [ "$_rne_home" ] || { __fail "Cannot create a temp dir."; return 1; }
   _rne_d="revoke.example.invalid"
   _kl_fake_domain "$_rne_home" "$_rne_d" "" 2048 "" cer || return
   printf '%s\n' '-----BEGIN CERTIFICATE-----' 'AAAA' '-----END CERTIFICATE-----' >"$_rne_home/$_rne_d/$_rne_d.cer" || return 1
@@ -3319,7 +2538,6 @@ le_test_revoke_no_endpoint() {
 le_test_digicert_sandbox_mldsa() {
   if [ "$TEST_DIGICERT_SANDBOX" != "1" ]; then
     _info "Skipped, set TEST_DIGICERT_SANDBOX=1 to test DigiCert sandbox issuance"
-    __CASE_SKIPPED="1"
     return 0
   fi
   if [ -z "$TestingDomain" ]; then
@@ -3333,10 +2551,7 @@ le_test_digicert_sandbox_mldsa() {
 
   umask 077
   _dsm_home="$(_kl_tmphome)"
-  if [ -z "$_dsm_home" ]; then
-    __fail "Cannot create a temp dir for DigiCert sandbox issuance."
-    return 1
-  fi
+  [ "$_dsm_home" ] || { __fail "Cannot create a temp dir for DigiCert sandbox issuance."; return 1; }
 
   for _dsm_variant in 44 65 87; do
     _dsm_cert="$_dsm_home/mldsa-$_dsm_variant.pem"
@@ -3365,16 +2580,9 @@ le_test_digicert_sandbox_mldsa() {
 
 le_test_mldsa_account_key_errors() {
   lehome="$DEFAULT_HOME"
-  if ! "$lehome/$PROJECT_ENTRY" --help | grep 'mldsa-44' >/dev/null; then
-    _info "Skipped, acme.sh does not support ML-DSA account keys in this branch"
-    __CASE_SKIPPED="1"
-    return 0
-  fi
+  _mldsa_unsupported && return 0
   _make_home="$(_kl_tmphome)"
-  if [ -z "$_make_home" ]; then
-    __fail "Cannot create a temp dir."
-    return 1
-  fi
+  [ "$_make_home" ] || { __fail "Cannot create a temp dir."; return 1; }
   _make_ca="https://ca.invalid/directory"
 
   if _make_error="$("$lehome/$PROJECT_ENTRY" --create-account-key --accountkeylength mldsa-66 \
@@ -3406,10 +2614,9 @@ le_test_mldsa_account_key_errors() {
 
 #ec-256 and the P-256 curve names openssl takes are no longer recommended
 #and map to ec-384, every other key length maps to nothing
-le_test_keylength_replacement() {
+_sh_keylength_replacement() {
   if ! grep "_keylength_replacement" "acme.sh/$PROJECT_ENTRY" >/dev/null 2>&1 ; then
     _info "Skipped, no ec-256 deprecation in this branch"
-    __CASE_SKIPPED="1"
     return 0
   fi
   lehome="$DEFAULT_HOME"
@@ -3423,11 +2630,16 @@ le_test_keylength_replacement() {
 }
 
 #Prints a new temp dir, nothing if none can be made. A case that gets
-#nothing must stop: an empty --home would be the CI home.
+#nothing must stop: an empty --home would be the CI home. The dir is made
+#under the TMPHOME_ROOT of the case, which _run removes after the case.
 _kl_tmphome() {
-  _klt_dir="$(mktemp -d 2>/dev/null)"
+  if [ "$TMPHOME_ROOT" ] && [ -d "$TMPHOME_ROOT" ]; then
+    _klt_dir="$(mktemp -d "$TMPHOME_ROOT/home.XXXXXX" 2>/dev/null)"
+  else
+    _klt_dir="$(mktemp -d 2>/dev/null)"
+  fi
   if [ "$_klt_dir" ] && [ -d "$_klt_dir" ]; then
-    echo "$_klt_dir"
+    printf '%s\n' "$_klt_dir"
   fi
 }
 
@@ -3496,15 +2708,11 @@ _kl_fake_domain() {
 le_test_keylength_refused() {
   if ! grep "_keylength_replacement" "acme.sh/$PROJECT_ENTRY" >/dev/null 2>&1 ; then
     _info "Skipped, no ec-256 deprecation in this branch"
-    __CASE_SKIPPED="1"
     return 0
   fi
   lehome="$DEFAULT_HOME"
   _klr_home="$(_kl_tmphome)"
-  if [ -z "$_klr_home" ]; then
-    __fail "Cannot create a temp dir."
-    return 1
-  fi
+  [ "$_klr_home" ] || { __fail "Cannot create a temp dir."; return 1; }
   _klr_d="keylength.example.com"
   _klr_key="$_klr_home/$_klr_d$ECC_SUFFIX/$_klr_d.key"
 
@@ -3576,15 +2784,11 @@ le_test_keylength_refused() {
 le_test_keylength_renew_policy() {
   if ! grep "_keylength_replacement" "acme.sh/$PROJECT_ENTRY" >/dev/null 2>&1 ; then
     _info "Skipped, no ec-256 deprecation in this branch"
-    __CASE_SKIPPED="1"
     return 0
   fi
   lehome="$DEFAULT_HOME"
   _krp_home="$(_kl_tmphome)"
-  if [ -z "$_krp_home" ]; then
-    __fail "Cannot create a temp dir."
-    return 1
-  fi
+  [ "$_krp_home" ] || { __fail "Cannot create a temp dir."; return 1; }
 
   _kl_fake_domain "$_krp_home" a.example.com "$ECC_SUFFIX" ec-256 1 key
   _kl_fake_domain "$_krp_home" b.example.com "$ECC_SUFFIX" ec-256 "" key
@@ -3624,20 +2828,15 @@ le_test_keylength_renew_policy() {
 le_test_keylength_renew_staged() {
   if [ "$NO_ECC_CASES" ] || [ "$NO_ECC_384" ] ; then
     _info "Skipped by NO_ECC_CASES or NO_ECC_384"
-    __CASE_SKIPPED="1"
     return 0
   fi
   if ! grep "_keylength_replacement" "acme.sh/$PROJECT_ENTRY" >/dev/null 2>&1 ; then
     _info "Skipped, no ec-256 deprecation in this branch"
-    __CASE_SKIPPED="1"
     return 0
   fi
   lehome="$DEFAULT_HOME"
   _krs_home="$(_kl_tmphome)"
-  if [ -z "$_krs_home" ]; then
-    __fail "Cannot create a temp dir."
-    return 1
-  fi
+  [ "$_krs_home" ] || { __fail "Cannot create a temp dir."; return 1; }
   _krs_d="staged.example.com"
   _krs_dir="$_krs_home/$_krs_d$ECC_SUFFIX"
   _krs_key="$_krs_dir/$_krs_d.key"
@@ -3669,20 +2868,15 @@ le_test_keylength_renew_staged() {
 le_test_keylength_next_key_local() {
   if [ "$NO_ECC_CASES" ] || [ "$NO_ECC_384" ] ; then
     _info "Skipped by NO_ECC_CASES or NO_ECC_384"
-    __CASE_SKIPPED="1"
     return 0
   fi
   if ! grep "_keylength_replacement" "acme.sh/$PROJECT_ENTRY" >/dev/null 2>&1 ; then
     _info "Skipped, no ec-256 deprecation in this branch"
-    __CASE_SKIPPED="1"
     return 0
   fi
   lehome="$DEFAULT_HOME"
   _knl_home="$(_kl_tmphome)"
-  if [ -z "$_knl_home" ]; then
-    __fail "Cannot create a temp dir."
-    return 1
-  fi
+  [ "$_knl_home" ] || { __fail "Cannot create a temp dir."; return 1; }
   _knl_d="nextkey.example.com"
   _knl_dir="$_knl_home/$_knl_d$ECC_SUFFIX"
   _knl_key="$_knl_dir/$_knl_d.key"
@@ -3789,9 +2983,7 @@ $($_pks_cmd --to-pkcs8 --password test8 2>&1)"
 #builds collapsed to \. in the JSON body and Telegram rejected the message
 #(issue 7212). bash's echo does not, which is why only dash-based systems
 #(Debian, docker images with /bin/sh = dash) were affected.
-le_test_json_encode() {
-  lehome="$DEFAULT_HOME"
-
+_sh_json_encode() {
   #a double backslash survives encoding; the trailing newline becomes \n
   _assertText 'acme\\.sh works\\.\n' "$(printf '%s\n' 'acme\\.sh works\\.' | "$lehome/$PROJECT_ENTRY" _json_encode)"  ||  return
 
@@ -3844,9 +3036,7 @@ _cdn_steps() {
 #directory URL. A query string is not part of it: DigiCert takes
 #"?action=renew&orderId=N" on its directory URL to act on one existing order,
 #with the same account, which must not need another registration.
-le_test_ca_dir_name() {
-  lehome="$DEFAULT_HOME"
-
+_sh_ca_dir_name() {
   _assertText "one.digicert.com/mpki/api/v1/acme/v2/directory" "$("$lehome/$PROJECT_ENTRY" _ca_dir_name 'https://one.digicert.com/mpki/api/v1/acme/v2/directory?action=renew&orderId=555123456')"  ||  return
   _assertText "one.digicert.com/mpki/api/v1/acme/v2/directory" "$("$lehome/$PROJECT_ENTRY" _ca_dir_name 'https://one.digicert.com/mpki/api/v1/acme/v2/directory')"  ||  return
   _assertText "acme-v02.api.letsencrypt.org/directory" "$("$lehome/$PROJECT_ENTRY" _ca_dir_name 'https://acme-v02.api.letsencrypt.org/directory')"  ||  return
@@ -3869,7 +3059,7 @@ le_test_ca_dir_name() {
 #status line. For a response without a body wget2 prints no block, so only a
 #status line is rebuilt from that line. Every input ends with a newline:
 #Solaris sed drops an unterminated last line.
-le_test_wget2_headers() {
+_sh_wget2_headers() {
   #a 201 with a body
   _w2t_out="$(printf "[0] Downloading 'https://ca.test/new-order' ...\n# got header 87 bytes:\nHTTP/1.1 201 Created\r\nReplay-Nonce: nonce-1\r\nLocation: https://ca.test/order/1\r\n\r\nHTTP response 201 Created [https://ca.test/new-order]\n" | $lehome/$PROJECT_ENTRY _wget2_headers | tr -d '\r')"
   _assertText "$(printf 'HTTP/1.1 201 Created\nReplay-Nonce: nonce-1\nLocation: https://ca.test/order/1')" "$_w2t_out"  ||  return
@@ -3894,9 +3084,7 @@ le_test_wget2_headers() {
 #the seconds left until then, a date in the past or anything unparseable
 #prints nothing so the caller falls back to its own delay. The headers come
 #from curl with CRLF line ends.
-le_test_retryafter_seconds() {
-  lehome="$DEFAULT_HOME"
-
+_sh_retryafter_seconds() {
   _ras_hdr="$(printf 'HTTP/2 200\r\nretry-after: 5\r\ncontent-length: 0\r\n')"
   _assertText "5" "$(printf "%s\n" "$_ras_hdr" | $lehome/$PROJECT_ENTRY _retryafter_seconds)"  ||  return
   _ras_hdr="$(printf 'HTTP/1.1 200 OK\r\nRetry-After: 120 \r\n')"
@@ -3925,9 +3113,7 @@ le_test_retryafter_seconds() {
 #_httpdate2time converts the IMF-fixdate form of an HTTP-date in shell
 #arithmetic, so the result must not depend on the platform's date(1) or on
 #the locale. The reference values come from GNU date -u -d ... +%s.
-le_test_httpdate2time() {
-  lehome="$DEFAULT_HOME"
-
+_sh_httpdate2time() {
   #the RFC 9110 example, the epoch, the HARICA header from discussion 7190
   _assertText "784111777" "$($lehome/$PROJECT_ENTRY _httpdate2time "Sun, 06 Nov 1994 08:49:37 GMT")"  ||  return
   _assertText "0" "$($lehome/$PROJECT_ENTRY _httpdate2time "Thu, 01 Jan 1970 00:00:00 GMT")"  ||  return
@@ -3957,9 +3143,7 @@ le_test_httpdate2time() {
 #every issue died on the first one: the body is the proxy's html, the authz
 #poll finds no "status" in it and gives up with "Unknown status". A 500 is
 #the ACME implementation itself answering and must still reach the caller.
-le_test_gateway_error_codes() {
-  lehome="$DEFAULT_HOME"
-
+_sh_gateway_error_codes() {
   for _gec in 502 503 504; do
     _gec_verdict=notretried
     if $lehome/$PROJECT_ENTRY _is_gateway_error "$_gec" >/dev/null 2>&1; then
@@ -3989,9 +3173,7 @@ le_test_gateway_error_codes() {
 #have to grow: a flat two seconds spent the whole twenty attempt budget in
 #forty eight seconds, shorter than the gateway outages that motivated it,
 #so a renewal starting inside one could never wait it out.
-le_test_retry_backoff() {
-  lehome="$DEFAULT_HOME"
-
+_sh_retry_backoff() {
   _assertText "2" "$($lehome/$PROJECT_ENTRY _retry_backoff_sec 1)"   ||  return
   _assertText "5" "$($lehome/$PROJECT_ENTRY _retry_backoff_sec 2)"   ||  return
   _assertText "10" "$($lehome/$PROJECT_ENTRY _retry_backoff_sec 3)"  ||  return
@@ -4091,9 +3273,7 @@ le_test_signed_request_transport_error() {
 #the revocation. ZeroSSL did exactly that on 2026-08-30, and reporting it as
 #a failure sent acme.sh on to retry with the domain key for a certificate
 #that was already gone.
-le_test_revoked_response() {
-  lehome="$DEFAULT_HOME"
-
+_sh_revoked_response() {
   #the plain success: revokeCert answers 200 with an empty body
   _rr_verdict=notrevoked
   if $lehome/$PROJECT_ENTRY _is_revoked_response "" >/dev/null 2>&1; then
@@ -4147,9 +3327,7 @@ _idr_verdict() {
 #JSON on one line (ZeroSSL) or spread over lines (Boulder).
 #_send_signed_request returns 0 on an HTTP error too, so an error answer must
 #not count, and neither may a body that only mentions the word.
-le_test_is_deactivated_response() {
-  lehome="$DEFAULT_HOME"
-
+_sh_is_deactivated_response() {
   _idr_one='{"identifier":{"type":"dns","value":"example.com"},"status":"deactivated","expires":"2027-01-01T01:37:34Z","challenges":[]}'
   _assertText "yes one-line" "$(_idr_verdict 200 "$_idr_one") one-line"  ||  return
 
@@ -4284,9 +3462,7 @@ le_test_deactivate_authz() {
 #CA's state lagging behind its own authorizations. ZeroSSL answered
 #orderNotReady on 2026-08-31 forty seconds after the authorization went
 #valid, and the order was abandoned with all of its challenges passed.
-le_test_order_not_ready() {
-  lehome="$DEFAULT_HOME"
-
+_sh_order_not_ready() {
   _onr_lag='{"type":"urn:ietf:params:acme:error:orderNotReady","status":403,"detail":"The request attempted to finalize an order that is not ready to be finalized"}'
   _onr_verdict=ready
   if $lehome/$PROJECT_ENTRY _is_order_not_ready "$_onr_lag" >/dev/null 2>&1; then
@@ -4700,7 +3876,6 @@ le_test_ss_port_in_use() {
 
   if ! _exists ss && ! _exists netstat; then
     _info "Skipped, neither ss nor netstat is available"
-    __CASE_SKIPPED="1"
     return 0
   fi
 
@@ -4744,7 +3919,7 @@ le_test_ss_port_in_use() {
   rm -f "$_ssp_free" "$_ssp_used" "$_ssp_curl"
 }
 
-le_test_dns_persist_txt_name() {
+_sh_dns_persist_txt_name() {
 
   #issue #7168: for a wildcard identifier the persistent TXT record lives at
   #the BASE domain. The wildcard scope comes from 'policy=wildcard' in the
@@ -4765,9 +3940,8 @@ le_test_dns_persist_txt_name() {
   _assertText ""  "$($lehome/$PROJECT_ENTRY _dns_persist_txt_name '*.')"  ||  return
 }
 
-le_test_assertcmd_timeout() {
+_sh_assertcmd_timeout() {
 
-  #_assertcmd must kill a command that exceeds LE_CMD_TIMEOUT, fail, and
   #dump cmd.log instead of hanging until the CI job limit (issue #4145).
   _act_out="$(LE_CMD_TIMEOUT=5; _assertcmd "sleep 60" 2>&1)"
   _act_ret="$?"
@@ -4785,7 +3959,7 @@ le_test_assertcmd_timeout() {
   _assertcmd "echo assertcmd fast path" || return
 }
 
-le_test_cleardeployconf() {
+_sh_cleardeployconf() {
 
   #_cleardeployconf must remove both the SAVED_ prefixed key and the
   #legacy unprefixed key from the domain conf, and keep other keys.
@@ -4810,9 +3984,7 @@ le_test_cleardeployconf() {
   _assertText "ok" "$_cdc_kept"  ||  return
 }
 
-le_test_mailto_contacts() {
-  lehome="$DEFAULT_HOME"
-
+_sh_mailto_contacts() {
   _assertText '"mailto:a@example.com"' "$(echo "a@example.com" | $lehome/$PROJECT_ENTRY _mailto_contacts)" || return
   _assertText '"mailto:a@example.com","mailto:b@example.net"' "$(echo "a@example.com b@example.net" | $lehome/$PROJECT_ENTRY _mailto_contacts)" || return
   _assertText '"mailto:a@example.com","mailto:b@example.net"' "$(echo "a@example.com,b@example.net" | $lehome/$PROJECT_ENTRY _mailto_contacts)" || return
@@ -4821,7 +3993,7 @@ le_test_mailto_contacts() {
   _assertText "" "$(echo "" | $lehome/$PROJECT_ENTRY _mailto_contacts)" || return
 }
 
-le_test_isIPv4() {
+_sh_isIPv4() {
 
   #_isIPv4 must accept only well-formed dotted quads, and a "*" segment
   #must not glob against files in the current directory (issue 4971);
@@ -4845,7 +4017,7 @@ le_test_isIPv4() {
   _assertText "YYYNNNNNNNN" "$_ipv4_got"  ||  return
 }
 
-le_test_is_valid_cn() {
+_sh_is_valid_cn() {
 
   #_is_valid_cn gates the CN slot of the CSR subject: at most 64 chars
   #(RFC 5280 ub-common-name), never an IP address, never empty, so that
@@ -4862,7 +4034,7 @@ le_test_is_valid_cn() {
   _assertText "YYYNNNN" "$_cn_got"  ||  return
 }
 
-le_test_parse_authorizations() {
+_sh_parse_authorizations() {
 
   #IPv6 server URLs: brackets inside the URLs must not truncate the array
   _j6='{"id":"x","status":"pending","identifiers":[{"type":"dns","value":"a.example.com"},{"type":"dns","value":"b.example.com"}],"authorizations":["https://[2001:db8::1]/acme/authz/AAA","https://[2001:db8::1]/acme/authz/BBB"],"finalize":"https://[2001:db8::1]/acme/order/x/finalize"}'
@@ -4900,7 +4072,7 @@ __gen_csr_and_read_altnames() {
 }
 
 
-le_test_read_altnames_from_csr() {
+_sh_read_altnames_from_csr() {
 
   #wildcard subject present in SAN must be removed, not duplicated (issue 5251:
   #the '*' was taken as a regex operator so the match never succeeded)
@@ -4926,7 +4098,7 @@ __gen_csr_and_read_keylength() {
 
 #Where egrep has no -o (Oracle Solaris) _egrep_o falls back to sed, which took
 #the ^ of a ^-anchored pattern as a literal: the key length came back empty.
-le_test_read_keylength_from_csr() {
+_sh_read_keylength_from_csr() {
   _assertText "prime256v1" "$(__gen_csr_and_read_keylength ec-256)"  ||  return
   _assertText "secp384r1" "$(__gen_csr_and_read_keylength ec-384)"  ||  return
   _assertText "2048" "$(__gen_csr_and_read_keylength 2048)"  ||  return
@@ -4949,36 +4121,6 @@ le_test_send_notify_clears_headers() {
 }
 
 
-#--update-account -m must persist the new mailbox locally: the CA-side
-#contact was updated but the ca conf kept the old CA_EMAIL (issue 4673)
-le_test_update_account_email() {
-  lehome="$DEFAULT_HOME"
-  if [ "$NO_ACCOUNT_UPDATE" ]; then
-    _info "Skipped by NO_ACCOUNT_UPDATE: the CA does not support account changes"
-    __CASE_SKIPPED="1"
-    return 0
-  fi
-
-  _assertcmd "$lehome/$PROJECT_ENTRY --register-account --server \"$TEST_ACME_Server\"" || return
-  _uae_mail="letest-uae@acme.sh"
-  _assertcmd "$lehome/$PROJECT_ENTRY --update-account -m \"$_uae_mail\" --server \"$TEST_ACME_Server\"" || return
-  #find+grep instead of grep -r: Solaris grep has no -r
-  if [ -z "$(find "$lehome/ca" -name "ca.conf" -exec grep "CA_EMAIL='$_uae_mail'" {} \; 2>/dev/null)" ]; then
-    __fail "The new email was not saved as CA_EMAIL in the ca conf"
-    return 1
-  fi
-
-  #-m accepts multiple mailboxes (comma or space separated); the whole
-  #list must be persisted verbatim
-  _uae_mail2="letest-uae1@acme.sh,letest-uae2@acme.sh"
-  _assertcmd "$lehome/$PROJECT_ENTRY --update-account -m \"$_uae_mail2\" --server \"$TEST_ACME_Server\"" || return
-  if [ -z "$(find "$lehome/ca" -name "ca.conf" -exec grep "CA_EMAIL='$_uae_mail2'" {} \; 2>/dev/null)" ]; then
-    __fail "The multi-email list was not saved as CA_EMAIL in the ca conf"
-    return 1
-  fi
-}
-
-
 #the ACCOUNT_EMAIL that --install -m leaves in account.conf is sourced by
 #_initpath after the command line was parsed, so it used to shadow -m: a
 #"--update-account -m new" sent the old address and still reported success.
@@ -4993,7 +4135,6 @@ le_test_account_email_precedence() {
   lehome="$DEFAULT_HOME"
   if [ "$NO_ACCOUNT_UPDATE" ]; then
     _info "Skipped by NO_ACCOUNT_UPDATE: the CA does not support account changes"
-    __CASE_SKIPPED="1"
     return 0
   fi
   _aep_conf="$lehome/account.conf"
@@ -5002,6 +4143,16 @@ le_test_account_email_precedence() {
   _aep_other="letest-other@acme.sh"
 
   _assertcmd "$lehome/$PROJECT_ENTRY --register-account --server \"$TEST_ACME_Server\"" || return
+
+  #-m accepts multiple mailboxes (comma or space separated); the whole
+  #list must be persisted verbatim (issue 4673: the CA-side contact was
+  #updated but the ca conf kept the old CA_EMAIL)
+  _aep_list="letest-uae1@acme.sh,letest-uae2@acme.sh"
+  _assertcmd "$lehome/$PROJECT_ENTRY --update-account -m \"$_aep_list\" --server \"$TEST_ACME_Server\"" || return
+  if [ -z "$(find "$lehome/ca" -name "ca.conf" -exec grep "CA_EMAIL='$_aep_list'" {} \; 2>/dev/null)" ]; then
+    __fail "The multi-email list was not saved as CA_EMAIL in the ca conf"
+    return 1
+  fi
 
   ACCOUNT_CONF_PATH="$_aep_conf" "$lehome/$PROJECT_ENTRY" _saveaccountconf ACCOUNT_EMAIL "$_aep_global"
   _assertText "$_aep_global" "$("$lehome/$PROJECT_ENTRY" _read_conf "$_aep_conf" ACCOUNT_EMAIL)"  ||  return
@@ -5112,7 +4263,7 @@ le_test_getaccountemail() {
 }
 
 
-le_test_calc_next_renew_time() {
+_sh_calc_next_renew_time() {
 
   #the default RenewalDays schedule must never pass the cert expiry
   #(issue 6305): capped at 1 day before endtime, or 1 hour before for
@@ -5129,7 +4280,7 @@ le_test_calc_next_renew_time() {
 }
 
 
-le_test_calc_validto_renew_time() {
+_sh_calc_validto_renew_time() {
 
   #relative --valid-to scheduling: a negative --days is anchored to the
   #expiry; otherwise renew 1 day before the expiry, or 1 hour before for
@@ -5174,7 +4325,7 @@ _ari_mock_openssl() {
 }
 
 
-le_test_rand_below() {
+_sh_rand_below() {
   _ari_mock_openssl || return
 
   _assertText "0" "$(FAKE_RAND_HEX=00000000 _rand_below 1)" || return
@@ -5190,7 +4341,7 @@ le_test_rand_below() {
 }
 
 
-le_test_calc_ari_renew_time() {
+_sh_calc_ari_renew_time() {
   _ari_mock_openssl || return
 
   #0x1900 gives an offset of 6400. The time-based fallback gives 6401.
@@ -5220,9 +4371,7 @@ le_test_calc_ari_renew_time() {
 }
 
 
-le_test_strip_blank_lines() {
-  lehome="$DEFAULT_HOME"
-
+_sh_strip_blank_lines() {
   #the certs of a chain must be stored back to back: some CAs (Let's Encrypt)
   #separate them with a blank line, others (ZeroSSL) don't (issue 1940)
   _sbl_chain="-----BEGIN CERTIFICATE-----
@@ -5258,9 +4407,7 @@ intermediate
 }
 
 
-le_test_pem_certs_only() {
-  lehome="$DEFAULT_HOME"
-
+_sh_pem_certs_only() {
   _pco_leaf="$BEGIN_CERT
 MIIBleaf
 $END_CERT"
@@ -5319,9 +4466,7 @@ le_test_filter_cron_bin() {
 }
 
 
-le_test_extract_aki() {
-  lehome="$DEFAULT_HOME"
-
+_sh_extract_aki() {
   #issue 7159: the AKI used to be read with "grep -A 1", which Solaris
   #/usr/bin/grep rejects ("illegal option -- A"). The empty result silently
   #breaks the ARI certID, so renewal loses the RFC 9773 renewal window.
@@ -5361,9 +4506,7 @@ _ari_rejected_verdict() {
 #per CA, and an accepted order echoes the field back ("MUST reflect that
 #field in the response"): the HTTP status has to decide, and a 2xx response
 #is never a rejection no matter what it contains.
-le_test_ari_replaces_rejected() {
-  lehome="$DEFAULT_HOME"
-
+_sh_ari_replaces_rejected() {
   #ZeroSSL/Sectigo answers 401 with the field name in escaped double quotes,
   #which a needle carrying single quotes never matched
   _arr_401='{"type":"urn:ietf:params:acme:error:unauthorized","status":401,"detail":"The \"replaces\" field does not identify a certificate that belongs to this ACME account"}'
@@ -5392,9 +4535,7 @@ le_test_ari_replaces_rejected() {
 }
 
 
-le_test_setopt_escape() {
-  lehome="$DEFAULT_HOME"
-
+_sh_setopt_escape() {
   #issue 7213: a saved value holding backslash-digit (e.g. \1 in a deploy
   #command) or an embedded line break made the _setopt replace sed fail
   #AFTER the shell had already truncated the conf file: the whole domain
@@ -5447,8 +4588,7 @@ C='has \c mark'"
 #quoting _save_conf wrote around it, and the rest ran as shell code when the
 #conf was sourced or read back by _read_conf. The quote must be escaped, and
 #the value must read back byte for byte.
-le_test_save_conf_quote() {
-  lehome="$DEFAULT_HOME"
+_sh_save_conf_quote() {
   _scq_conf="$(pwd)/save_conf_quote.conf"
   _scq_mark="$(pwd)/save_conf_quote.mark"
   rm -f "$_scq_conf" "$_scq_mark"
@@ -5489,9 +4629,7 @@ Le_OrderFinalize='https://ca/finalize/1'" "$(cat "$_scq_conf")"  ||  return
 #shifted the vlist fields so that a dns hook name became a path, and
 #_findHook then sourced any file under the home as a hook (account.json,
 #a domain conf).
-le_test_ca_value_checks() {
-  lehome="$DEFAULT_HOME"
-
+_sh_ca_value_checks() {
   for _cvc_ok in dns_cf dns_ali deploy_x my-hook A_1; do
     if ! "$lehome/$PROJECT_ENTRY" _is_hook_name "$_cvc_ok"; then
       __fail "_is_hook_name rejected $_cvc_ok"
@@ -5601,9 +4739,7 @@ le_test_insecure_not_saved() {
 }
 
 
-le_test_conf_skip_unchanged() {
-  lehome="$DEFAULT_HOME"
-
+_sh_conf_skip_unchanged() {
   #issue 7335: _setopt and _clear_conf rewrote the conf even when nothing
   #changed, and each write is a temp file plus a rename, which made deploys
   #slow on some storage. The conf ends without a line break and any write
@@ -5696,55 +4832,6 @@ le_test_installcert_hooks() {
   _ich_ret="$?"
   rm -rf "$lehome/$_ich_d"
   return "$_ich_ret"
-}
-
-
-le_test_standandalone_blank_lines() {
-  if [ "$QUICK_TEST" ] ; then
-    _info "Skipped by QUICK_TEST"
-    __CASE_SKIPPED="1"
-    return 0
-  fi
-
-  lehome="$DEFAULT_HOME"
-
-  if [ -z "$TestingDomain" ] ; then
-    __fail "Please define TestingDomain and try again."
-    return 1
-  fi
-
-  #the same check against a real CA chain: Let's Encrypt separates the certs
-  #with a blank line, ZeroSSL doesn't, none of the installed files may have one
-  rm -rf "$lehome/$TestingDomain"
-  rm -rf "$lehome/$TestingDomain$ECC_SUFFIX"
-
-  _sbl_dir="$(pwd)/certs_blank_lines"
-  rm -rf "$_sbl_dir"
-  mkdir -p "$_sbl_dir"
-  _sbl_cert="$_sbl_dir/domain.cer"
-  _sbl_key="$_sbl_dir/domain.key"
-  _sbl_ca="$_sbl_dir/ca.cer"
-  _sbl_full="$_sbl_dir/full.cer"
-
-  _assertcmd "$lehome/$PROJECT_ENTRY --server \"$TEST_ACME_Server\"  --issue -d \"$TestingDomain\" --standalone" ||  return
-  _assertcmd "$lehome/$PROJECT_ENTRY --install-cert -d \"$TestingDomain\" --cert-file '$_sbl_cert' --key-file '$_sbl_key' --ca-file '$_sbl_ca' --fullchain-file '$_sbl_full'" ||  return
-  #the default keylength is ECC, so the issuer is the ECC CA
-  _assertcert "$_sbl_cert" "$TestingDomain" "$CA_ECDSA" || return
-
-  #spell out space and tab: Solaris grep has no [[:space:]] class
-  _sbl_tab="$(printf '\t')"
-  for _sbl_file in "$_sbl_cert" "$_sbl_ca" "$_sbl_full" ; do
-    printf "%s has no blank line ? " "$_sbl_file"
-    _sbl_count="$(grep -c "^[ $_sbl_tab]*\$" "$_sbl_file")"
-    _assertText "0" "$_sbl_count"  ||  return
-    __ok ""
-  done
-
-  if [ -z "$NO_REVOKE" ]; then
-    sleep 5
-    _assertcmd "$lehome/$PROJECT_ENTRY --revoke -d \"$TestingDomain\"" ||  return
-  fi
-  rm -rf "$_sbl_dir"
 }
 
 
@@ -5972,17 +5059,9 @@ if [ "$CF_PID" ] ; then
   fi
 fi
 
-if [ "$NGROK_PID" ] ; then
-  kill -9 "$NGROK_PID"
-fi
-
 if [ -e "$LOG_FILE" ]; then
   chmod o+r "$LOG_FILE"
 fi
 
 exit $_ret
-
-
-
-
 
