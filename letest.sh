@@ -2026,11 +2026,55 @@ _sh_zerossl_eab_err() {
   _assertText "You have created too many EAB credentials over the course of the last 30 days." "$(printf "%s\n" "$_zee_refused" | $lehome/$PROJECT_ENTRY _zerossl_eab_err)" || return
   _zee_spaced='{"success": false, "error": {"code": 2905, "type": "too_many", "info": "Spaced info."}}'
   _assertText "Spaced info." "$(printf "%s\n" "$_zee_spaced" | $lehome/$PROJECT_ENTRY _zerossl_eab_err)" || return
-  _zee_noinfo='{"success":false,"error":{"code":2900,"type":"invalid_email"}}'
-  _assertText "invalid_email" "$(printf "%s\n" "$_zee_noinfo" | $lehome/$PROJECT_ENTRY _zerossl_eab_err)" || return
+  _zee_noinfo='{"success":false,"error":{"code":2900,"type":"other_error"}}'
+  _assertText "other_error" "$(printf "%s\n" "$_zee_noinfo" | $lehome/$PROJECT_ENTRY _zerossl_eab_err)" || return
+  #the real answer for an address whose domain has no mail records
+  _zee_badmail='{"success":false,"error":{"code":2901,"type":"invalid_email","info":null}}'
+  _assertText "invalid_email. Use an address whose domain can receive mail: $PROJECT_ENTRY --register-account -m my@example.com" "$(printf "%s\n" "$_zee_badmail" | $lehome/$PROJECT_ENTRY _zerossl_eab_err)" || return
+  _zee_badmail_info='{"success":false,"error":{"code":2901,"type":"invalid_email","info":"Bad address"}}'
+  _assertText "Bad address. Use an address whose domain can receive mail: $PROJECT_ENTRY --register-account -m my@example.com" "$(printf "%s\n" "$_zee_badmail_info" | $lehome/$PROJECT_ENTRY _zerossl_eab_err)" || return
   _zee_ok='{"success":true,"eab_kid":"kid123","eab_hmac_key":"hmac456"}'
   _assertText "" "$(printf "%s\n" "$_zee_ok" | $lehome/$PROJECT_ENTRY _zerossl_eab_err)" || return
   _assertText "" "$(printf "%s\n" "" | $lehome/$PROJECT_ENTRY _zerossl_eab_err)" || return
+}
+
+#_regAccount names the address of a refused EAB request: the first one
+#of a list, the one it posts
+_sh_zerossl_eab_register() {
+  _zer_home="$(_kl_tmphome)"
+  [ "$_zer_home" ] || { __fail "Cannot create a temp dir."; return 1; }
+  #The stderr goes to a file, not into $(...): ksh93 (illumos /bin/sh)
+  #loses the stderr of a subshell captured with 2>&1 in a command substitution.
+  #Only names letest.sh does not define are stubbed (ksh93 keeps calling the
+  #old definition of a function redefined in a virtual subshell), so _info
+  #is not stubbed and stdout is dropped instead.
+  (
+    set -- :
+    . "$lehome/$PROJECT_ENTRY" >/dev/null 2>&1
+    _initpath() { :; }
+    _initAPI() { :; }
+    _calcjwk() { :; }
+    _readcaconf() { :; }
+    _post() {
+      [ "$1" = "email=first@example.com" ] || return 1
+      printf '%s\n' '{"success":false,"error":{"code":2901,"type":"invalid_email","info":null}}'
+    }
+    CA_DIR="$_zer_home"
+    ACCOUNT_KEY_PATH="$lehome/$PROJECT_ENTRY"
+    ACME_DIRECTORY="$CA_ZEROSSL"
+    ACCOUNT_EMAIL="first@example.com,second@example.com"
+    CA_EMAIL=""
+    DEBUG=""
+    LOG_FILE=""
+    SYS_LOG=""
+    NO_TIMESTAMP=1
+    ACME_NO_COLOR=1
+    ACME_FORCE_COLOR=""
+    _regAccount 2048 >/dev/null
+    echo "status=$?" >&2
+  ) 2>"$_zer_home/out"
+  _assertText "ZeroSSL refused to create EAB credentials for first@example.com: invalid_email. Use an address whose domain can receive mail: $PROJECT_ENTRY --register-account -m my@example.com
+status=1" "$(cat "$_zer_home/out")" || return
 }
 le_test_shell() {
 
