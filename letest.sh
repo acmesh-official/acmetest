@@ -2622,6 +2622,105 @@ le_test_digicert_sandbox_mldsa() {
   done
 }
 
+#Let's Encrypt staging issues Merkle Tree Certificates with the mtcshortlived
+#profile, for ML-DSA-44 keys only. The CA sends the leaf alone, so the full
+#chain is that cert and the CA file is empty; both must still install, and
+#the cert must still export to PKCS#12.
+le_test_letsencrypt_mtc() {
+  if [ "$TEST_LE_MTC" != "1" ]; then
+    _info "Skipped, set TEST_LE_MTC=1 to test Let's Encrypt staging MTC issuance"
+    return 0
+  fi
+  if [ -z "$TestingDomain" ]; then
+    __fail "Let's Encrypt MTC issuance needs TestingDomain."
+    return 1
+  fi
+  if ! openssl genpkey -algorithm ML-DSA-44 >/dev/null 2>&1; then
+    __fail "Let's Encrypt MTC issuance needs OpenSSL with ML-DSA support."
+    return 1
+  fi
+
+  umask 077
+  _lem_home="$(_kl_tmphome)"
+  [ "$_lem_home" ] || { __fail "Cannot create a temp dir for Let's Encrypt MTC issuance."; return 1; }
+  _lem_conf="$_lem_home/certs/${TestingDomain}_mldsa/$TestingDomain.conf"
+  _lem_cert="$_lem_home/cert.pem"
+  _lem_key="$_lem_home/key.pem"
+  _lem_full="$_lem_home/fullchain.pem"
+  _lem_ca="$_lem_home/ca.pem"
+  _lem_serial=""
+
+  for _lem_step in issue renew; do
+    if [ "$_lem_step" = "issue" ]; then
+      #the port the tunnel serves: Le_HTTPPort or 80
+      "$DEFAULT_HOME/$PROJECT_ENTRY" --issue --server letsencrypt_test \
+        --home "$_lem_home" --config-home "$_lem_home" --cert-home "$_lem_home/certs" \
+        --standalone --httpport "${Le_HTTPPort:-80}" --domain "$TestingDomain" \
+        --keylength mldsa-44 --cert-profile mtcshortlived \
+        --cert-file "$_lem_cert" --key-file "$_lem_key" \
+        --fullchain-file "$_lem_full" --ca-file "$_lem_ca" >"$_lem_home/issue.out" 2>&1
+      _lem_rc="$?"
+      cat "$_lem_home/issue.out"
+      _assertText "0" "$_lem_rc" || return
+      #there is no CA cert, so acme.sh must not point at one
+      if grep "The intermediate CA cert is in" "$_lem_home/issue.out" >/dev/null; then
+        __fail "acme.sh reported an intermediate CA cert for the MTC leaf."
+        return 1
+      fi
+    else
+      #a renewal sends the ARI "replaces" field; while the CA rejects it for
+      #an MTC, acme.sh orders again without it. It installs every file again,
+      #so stale copies must be replaced.
+      printf "%s\n" stale >"$_lem_ca"
+      printf "%s\n" stale >"$_lem_key"
+      "$DEFAULT_HOME/$PROJECT_ENTRY" --renew --force \
+        --home "$_lem_home" --config-home "$_lem_home" --cert-home "$_lem_home/certs" \
+        --domain "$TestingDomain" || return
+    fi
+
+    _lem_host="$(openssl x509 -in "$_lem_cert" -noout -checkhost "$TestingDomain")" || return
+    _assertText "Hostname $TestingDomain does match certificate" "$_lem_host" || return
+    _lem_cert_pub="$(openssl x509 -in "$_lem_cert" -pubkey -noout)" || return
+    _lem_key_pub="$(openssl pkey -in "$_lem_key" -pubout)" || return
+    _assertText "$_lem_key_pub" "$_lem_cert_pub" || return
+    if ! printf '%s\n' "$_lem_cert_pub" | openssl asn1parse -inform PEM | grep ":ML-DSA-44\$" >/dev/null; then
+      __fail "Expected an ML-DSA-44 certificate from Let's Encrypt staging ($_lem_step)."
+      return 1
+    fi
+    _assertText "mtcshortlived" "$(sed -n "s/^Le_Certificate_Profile='\([^']*\)'$/\1/p" "$_lem_conf")" || return
+    _assertText "mldsa-44" "$(sed -n "s/^Le_Keylength='\([^']*\)'$/\1/p" "$_lem_conf")" || return
+
+    #the leaf only: the installed full chain is the cert, the CA file is empty
+    _assertText "1" "$(grep -c "^$BEGIN_CERT" "$_lem_cert")" || return
+    if ! _pf_same_bytes "$_lem_cert" "$_lem_full"; then
+      __fail "The installed full chain is not the MTC leaf alone ($_lem_step)."
+      return 1
+    fi
+    _assertText "empty" "$(test -f "$_lem_ca" && test ! -s "$_lem_ca" && echo empty)" || return
+
+    _lem_new_serial="$(openssl x509 -in "$_lem_cert" -noout -serial)" || return
+    if [ "$_lem_new_serial" = "$_lem_serial" ]; then
+      __fail "The renewal did not install a new certificate."
+      return 1
+    fi
+    _lem_serial="$_lem_new_serial"
+    _info "Verified Let's Encrypt MTC certificate: $_lem_step"
+  done
+
+  #no CA cert to add: the PFX holds the cert alone
+  "$DEFAULT_HOME/$PROJECT_ENTRY" --to-pkcs12 --password test \
+    --home "$_lem_home" --config-home "$_lem_home" --cert-home "$_lem_home/certs" \
+    --domain "$TestingDomain" >/dev/null || return
+  _lem_p12="$(openssl pkcs12 -in "$_lem_home/certs/${TestingDomain}_mldsa/$TestingDomain.pfx" -nokeys -passin pass:test 2>/dev/null)" || { __fail "Cannot read the MTC PFX."; return 1; }
+  _assertText "1" "$(printf "%s\n" "$_lem_p12" | grep -c "^$BEGIN_CERT")" || return
+  _assertText "$_lem_serial" "$(printf "%s\n" "$_lem_p12" | openssl x509 -noout -serial)" || return
+  _lem_p12key="$(openssl pkcs12 -in "$_lem_home/certs/${TestingDomain}_mldsa/$TestingDomain.pfx" -nocerts -nodes -passin pass:test 2>/dev/null)" || { __fail "Cannot read the key of the MTC PFX."; return 1; }
+  _lem_p12pub="$(printf "%s\n" "$_lem_p12key" | openssl pkey -pubout 2>/dev/null)" || { __fail "Cannot read the public key of the MTC PFX key."; return 1; }
+  [ "$_lem_key_pub" ] || { __fail "No public key of the MTC key."; return 1; }
+  _assertText "$_lem_key_pub" "$_lem_p12pub" || return
+  _info "Verified Let's Encrypt MTC certificate: pkcs12"
+}
+
 le_test_mldsa_account_key_errors() {
   lehome="$DEFAULT_HOME"
   _mldsa_unsupported && return 0
@@ -2931,23 +3030,26 @@ le_test_keylength_next_key_local() {
   _assertexists "$_knl_key.next"  ||  return
   printf "Le_Domain='%s'\nLe_Alt='no'\nLe_Webroot='no'\nLe_API='https://ca.invalid/directory'\nLe_ForceNewDomainKey='1'\n" "$_knl_d" >>"$_knl_conf"
 
+  #the CA is down: the renewal signs its CSR with the pre-generated key, but
+  #the domain key, the next key and the saved lengths stay, also on retry.
+  #What a renewal that gets its cert does is in _sh_issue_next_key.
+  cat "$_knl_key" >"$_knl_home/key.saved"
   cat "$_knl_key.next" >"$_knl_home/next.saved"
-  _assertText "1" "$(_kl_renew_offline "$_knl_home" "$_knl_d" "ecc")"  ||  return
-  _assertText "same" "$(_kl_same "$_knl_home/next.saved" "$_knl_key")"  ||  return
-  _assertText "ec-256" "$(DOMAIN_CONF="$_knl_conf" $lehome/$PROJECT_ENTRY _readdomainconf Le_Keylength)"  ||  return
-  _assertText "ec-384" "$(DOMAIN_CONF="$_knl_conf" $lehome/$PROJECT_ENTRY _readdomainconf Le_NextKeylength)"  ||  return
-  _assertnotexists "$_knl_key.new"  ||  return
-  _knl_curve=other
-  case "$(openssl ec -in "$_knl_key.next" -noout -text 2>/dev/null)" in
-  *secp384r1*) _knl_curve=secp384r1 ;;
-  esac
-  _assertText "secp384r1" "$_knl_curve"  ||  return
-
-  cat "$_knl_key.next" >"$_knl_home/next.saved"
-  _assertText "1" "$(_kl_renew_offline "$_knl_home" "$_knl_d" "ecc")"  ||  return
-  _assertText "same" "$(_kl_same "$_knl_home/next.saved" "$_knl_key")"  ||  return
-  _assertText "ec-384" "$(DOMAIN_CONF="$_knl_conf" $lehome/$PROJECT_ENTRY _readdomainconf Le_Keylength)"  ||  return
-  _assertText "secp384r1" "$($lehome/$PROJECT_ENTRY _readKeyLengthFromCSR "$_knl_dir/$_knl_d.csr")"  ||  return
+  _knl_lens="$(DOMAIN_CONF="$_knl_conf" $lehome/$PROJECT_ENTRY _readdomainconf Le_Keylength),$(DOMAIN_CONF="$_knl_conf" $lehome/$PROJECT_ENTRY _readdomainconf Le_NextKeylength)"
+  _knl_next_pub="$(openssl pkey -in "$_knl_key.next" -pubout 2>/dev/null)"
+  [ "$_knl_next_pub" ] || { __fail "Cannot read the public key of $_knl_key.next"; return 1; }
+  for _knl_try in 1 2; do
+    #each renewal must make its own CSR
+    if [ -f "$_knl_dir/$_knl_d.csr" ]; then
+      mv "$_knl_dir/$_knl_d.csr" "$_knl_home/csr.$_knl_try"
+    fi
+    _assertText "1" "$(_kl_renew_offline "$_knl_home" "$_knl_d" "ecc")"  ||  return
+    _assertText "same" "$(_kl_same "$_knl_home/key.saved" "$_knl_key")"  ||  return
+    _assertText "same" "$(_kl_same "$_knl_home/next.saved" "$_knl_key.next")"  ||  return
+    _assertText "$_knl_lens" "$(DOMAIN_CONF="$_knl_conf" $lehome/$PROJECT_ENTRY _readdomainconf Le_Keylength),$(DOMAIN_CONF="$_knl_conf" $lehome/$PROJECT_ENTRY _readdomainconf Le_NextKeylength)"  ||  return
+    _assertText "$_knl_next_pub" "$(openssl req -in "$_knl_dir/$_knl_d.csr" -pubkey -noout -config /dev/null 2>/dev/null)"  ||  return
+    _assertnotexists "$_knl_key.new"  ||  return
+  done
 
   rm -rf "$_knl_home"
 }
@@ -4472,6 +4574,842 @@ $_pco_ca"
   _assertText "$_pco_leaf" "$(printf "%s\n" "$_pco_leaf" "$BEGIN_CERT" "MIIBca" | "$lehome/$PROJECT_ENTRY" _pem_certs_only)"  ||  return
   _assertText "$_pco_leaf" "$(printf "%s" "$_pco_leaf" | "$lehome/$PROJECT_ENTRY" _pem_certs_only)"  ||  return
   _assertText "" "$(printf "" | "$lehome/$PROJECT_ENTRY" _pem_certs_only)"  ||  return
+
+  #the status: 0 for complete blocks, with or without text outside them; 1
+  #for a block that is not closed, broken by another line or empty, so an
+  #incomplete download is not taken for a leaf-only cert
+  printf "%s\n" "preamble" "$_pco_leaf" "extra text" "$_pco_ca" | "$lehome/$PROJECT_ENTRY" _pem_certs_only >/dev/null
+  _assertText "0" "$?"  ||  return
+  printf "%s\r\n" "$BEGIN_CERT" "MIIBleaf" "$END_CERT" "" "$BEGIN_CERT" "MIIBca" "$END_CERT" | "$lehome/$PROJECT_ENTRY" _pem_certs_only >/dev/null
+  _assertText "0" "$?"  ||  return
+  printf "" | "$lehome/$PROJECT_ENTRY" _pem_certs_only >/dev/null
+  _assertText "0" "$?"  ||  return
+  printf "%s\n" "$_pco_leaf" "$BEGIN_CERT" "MIIBca" | "$lehome/$PROJECT_ENTRY" _pem_certs_only >/dev/null
+  _assertText "1" "$?"  ||  return
+  printf "%s\n" "$BEGIN_CERT" "MIIBleaf" "MII'Bbad" "$END_CERT" "$_pco_ca" | "$lehome/$PROJECT_ENTRY" _pem_certs_only >/dev/null
+  _assertText "1" "$?"  ||  return
+  printf "%s\n" "$BEGIN_CERT" "MIIBleaf" "$_pco_ca" | "$lehome/$PROJECT_ENTRY" _pem_certs_only >/dev/null
+  _assertText "1" "$?"  ||  return
+  printf "%s\n" "$_pco_leaf" "$BEGIN_CERT" "$END_CERT" | "$lehome/$PROJECT_ENTRY" _pem_certs_only >/dev/null
+  _assertText "1" "$?"  ||  return
+  #a BEGIN line cut short or malformed, or an END line outside a block, is an
+  #incomplete download; a line of dashes is text
+  printf "%s\n" "$_pco_leaf" "${BEGIN_CERT%-}" | "$lehome/$PROJECT_ENTRY" _pem_certs_only >/dev/null
+  _assertText "1" "$?"  ||  return
+  printf "%s\n" "$_pco_leaf" "$BEGIN_CERT " "MIIBca" "$END_CERT" | "$lehome/$PROJECT_ENTRY" _pem_certs_only >/dev/null
+  _assertText "1" "$?"  ||  return
+  _pco_tab="$(printf '\t')"
+  for _pco_tail in " $BEGIN_CERT" "$_pco_tab$BEGIN_CERT" "-----BEGIN CERT" " -----BEGIN CERT" "-----BEGIN CERT " "-----BEGIN CERT$_pco_tab" "-----END CERT" "$END_CERT-" "$_pco_tab-----END"; do
+    printf "%s\n" "$_pco_leaf" "$_pco_tail" | "$lehome/$PROJECT_ENTRY" _pem_certs_only >/dev/null
+    _assertText "1 [$_pco_tail]" "$? [$_pco_tail]"  ||  return
+  done
+  for _pco_tail in "------" "-----Example-----" " text -----"; do
+    printf "%s\n" "$_pco_leaf" "$_pco_tail" | "$lehome/$PROJECT_ENTRY" _pem_certs_only >/dev/null
+    _assertText "0 [$_pco_tail]" "$? [$_pco_tail]"  ||  return
+  done
+  printf "%s\n" "$_pco_leaf" "$END_CERT" | "$lehome/$PROJECT_ENTRY" _pem_certs_only >/dev/null
+  _assertText "1" "$?"  ||  return
+  printf "%s\n" "-----" "$_pco_leaf" "-----" | "$lehome/$PROJECT_ENTRY" _pem_certs_only >/dev/null
+  _assertText "0" "$?"  ||  return
+}
+
+_sh_downloaded_certs() {
+  _dlc_leaf="$BEGIN_CERT
+MIIBleaf
+$END_CERT"
+  #the last status line counts, a header named HTTP-... does not; no status
+  #line is what HEAD accepted
+  for _dlc_h in "" "HTTP/1.1 200 OK" "HTTP/2 200" "HTTP/1.1 200 OK
+HTTP-Request-Id: 400" "HTTP/1.1 100 Continue
+HTTP/1.1 200 OK"; do
+    _assertText "$_dlc_leaf" "$("$lehome/$PROJECT_ENTRY" _downloaded_certs "$_dlc_leaf" "$_dlc_h")"  ||  return
+  done
+  #a partial or error status: the download is incomplete
+  for _dlc_h in "HTTP/1.1 206 Partial Content" "HTTP/1.1 302 Found" "HTTP/2 400" "HTTP/1.1 503 Service Unavailable" "HTTP/1.1 200 OK
+HTTP/1.1 206 Partial Content"; do
+    "$lehome/$PROJECT_ENTRY" _downloaded_certs "$_dlc_leaf" "$_dlc_h" >/dev/null
+    _assertText "1 [$_dlc_h]" "$? [$_dlc_h]"  ||  return
+  done
+  #no cert block at all, or an incomplete one
+  "$lehome/$PROJECT_ENTRY" _downloaded_certs "text only" "HTTP/1.1 200 OK" >/dev/null
+  _assertText "1" "$?"  ||  return
+  "$lehome/$PROJECT_ENTRY" _downloaded_certs "$_dlc_leaf
+$BEGIN_CERT" "HTTP/1.1 200 OK" >/dev/null
+  _assertText "1" "$?"  ||  return
+}
+
+_sh_split_cert_chain() {
+  _scc_dir="$(_kl_tmphome)"
+  [ "$_scc_dir" ] || { __fail "Cannot create a temp dir for _split_cert_chain."; return 1; }
+  _scc_leaf="$BEGIN_CERT
+MIIBleaf
+$END_CERT"
+  _scc_ca="$BEGIN_CERT
+MIIBca
+$END_CERT"
+
+  #a chain: the leaf stays in the cert file, the rest goes to the CA file
+  printf "%s\n%s\n" "$_scc_leaf" "$_scc_ca" >"$_scc_dir/cert.cer"
+  "$lehome/$PROJECT_ENTRY" _split_cert_chain "$_scc_dir/cert.cer" "$_scc_dir/fullchain.cer" "$_scc_dir/ca.cer"  ||  return
+  _assertText "$_scc_leaf" "$(cat "$_scc_dir/cert.cer")"  ||  return
+  _assertText "$_scc_ca" "$(cat "$_scc_dir/ca.cer")"  ||  return
+  _assertText "$_scc_leaf
+$_scc_ca" "$(cat "$_scc_dir/fullchain.cer")"  ||  return
+
+  #no cert at all, or one that does not parse (a broken download): it fails
+  #and the files of the earlier chain stay
+  : >"$_scc_dir/cert.cer"
+  "$lehome/$PROJECT_ENTRY" _split_cert_chain "$_scc_dir/cert.cer" "$_scc_dir/fullchain.cer" "$_scc_dir/ca.cer"
+  _assertText "1" "$?"  ||  return
+  _assertText "$_scc_ca" "$(cat "$_scc_dir/ca.cer")"  ||  return
+  _assertText "$_scc_leaf
+$_scc_ca" "$(cat "$_scc_dir/fullchain.cer")"  ||  return
+  printf "%s\n" "$_scc_leaf" >"$_scc_dir/cert.cer"
+  "$lehome/$PROJECT_ENTRY" _split_cert_chain "$_scc_dir/cert.cer" "$_scc_dir/fullchain.cer" "$_scc_dir/ca.cer"
+  _assertText "1" "$?"  ||  return
+  _assertText "$_scc_ca" "$(cat "$_scc_dir/ca.cer")"  ||  return
+  _assertText "$_scc_leaf
+$_scc_ca" "$(cat "$_scc_dir/fullchain.cer")"  ||  return
+
+  #the leaf only, e.g. a Merkle Tree Certificate from Let's Encrypt: the full
+  #chain is the leaf, and the CA file of the earlier chain is emptied. Same
+  #minimal config as le_test_pkcs_export_status: NetBSD openssl has no default one
+  printf "[ req_distinguished_name ]\n[ req ]\ndistinguished_name = req_distinguished_name\n" >"$_scc_dir/req.conf"
+  openssl genrsa 2048 >"$_scc_dir/leaf.key" 2>/dev/null
+  openssl req -new -x509 -sha256 -days 1 -key "$_scc_dir/leaf.key" -subj "/CN=leaf.example.com" -config "$_scc_dir/req.conf" -out "$_scc_dir/cert.cer" >/dev/null 2>&1
+  _scc_real="$(cat "$_scc_dir/cert.cer")"
+  #text next to the cert block is not copied
+  printf "%s\n" "$_scc_real" EXTRA-TEXT >"$_scc_dir/mixed.cer"
+  "$lehome/$PROJECT_ENTRY" _split_cert_chain "$_scc_dir/mixed.cer" "$_scc_dir/mixed-full.cer" "$_scc_dir/mixed-ca.cer"  ||  return
+  _assertText "$_scc_real" "$(cat "$_scc_dir/mixed.cer")"  ||  return
+  _assertText "$_scc_real" "$(cat "$_scc_dir/mixed-full.cer")"  ||  return
+  #a cut cert marker next to the cert block: it fails and the files stay
+  printf "%s\n" "$_scc_real" "-----BEGIN CERT" >"$_scc_dir/tail.cer"
+  printf "%s\n" old >"$_scc_dir/tail-full.cer"
+  printf "%s\n" old >"$_scc_dir/tail-ca.cer"
+  "$lehome/$PROJECT_ENTRY" _split_cert_chain "$_scc_dir/tail.cer" "$_scc_dir/tail-full.cer" "$_scc_dir/tail-ca.cer"
+  _assertText "1" "$?"  ||  return
+  _assertText "old" "$(cat "$_scc_dir/tail-full.cer")"  ||  return
+  _assertText "old" "$(cat "$_scc_dir/tail-ca.cer")"  ||  return
+  "$lehome/$PROJECT_ENTRY" _split_cert_chain "$_scc_dir/cert.cer" "$_scc_dir/fullchain.cer" "$_scc_dir/ca.cer"  ||  return
+  _assertText "$_scc_real" "$(cat "$_scc_dir/cert.cer")"  ||  return
+  _assertText "$_scc_real" "$(cat "$_scc_dir/fullchain.cer")"  ||  return
+  _assertText "empty" "$(test -f "$_scc_dir/ca.cer" && test ! -s "$_scc_dir/ca.cer" && echo empty)"  ||  return
+
+  #the CA or full chain file is the cert file itself (a domain named "ca" or
+  #"fullchain", or a link; here another spelling of the path): the cert stays
+  printf "%s\n" "$_scc_real" >"$_scc_dir/ca.cer"
+  "$lehome/$PROJECT_ENTRY" _split_cert_chain "$_scc_dir/ca.cer" "$_scc_dir/fullchain2.cer" "$_scc_dir/./ca.cer"  ||  return
+  _assertText "$_scc_real" "$(cat "$_scc_dir/ca.cer")"  ||  return
+  _assertText "$_scc_real" "$(cat "$_scc_dir/fullchain2.cer")"  ||  return
+  printf "%s\n" "$_scc_real" >"$_scc_dir/fullchain.cer"
+  printf "%s\n" stale >"$_scc_dir/ca2.cer"
+  "$lehome/$PROJECT_ENTRY" _split_cert_chain "$_scc_dir/fullchain.cer" "$_scc_dir/./fullchain.cer" "$_scc_dir/ca2.cer"  ||  return
+  _assertText "$_scc_real" "$(cat "$_scc_dir/fullchain.cer")"  ||  return
+  _assertText "empty" "$(test -f "$_scc_dir/ca2.cer" && test ! -s "$_scc_dir/ca2.cer" && echo empty)"  ||  return
+
+  #the CA and full chain files are one file: it keeps the full chain
+  printf "%s\n" "$_scc_real" >"$_scc_dir/leaf.cer"
+  printf "%s\n" old >"$_scc_dir/bundle.cer"
+  "$lehome/$PROJECT_ENTRY" _split_cert_chain "$_scc_dir/leaf.cer" "$_scc_dir/bundle.cer" "$_scc_dir/./bundle.cer"  ||  return
+  _assertText "$_scc_real" "$(cat "$_scc_dir/bundle.cer")"  ||  return
+  _assertText "$_scc_real" "$(cat "$_scc_dir/leaf.cer")"  ||  return
+
+  #a CA file that cannot be written fails before the full chain changes
+  mkdir "$_scc_dir/ca-dir"
+  printf "%s\n" old >"$_scc_dir/full3.cer"
+  if "$lehome/$PROJECT_ENTRY" _split_cert_chain "$_scc_dir/leaf.cer" "$_scc_dir/full3.cer" "$_scc_dir/ca-dir" 2>/dev/null; then
+    __fail "_split_cert_chain succeeded with a directory as the CA file."
+    return 1
+  fi
+  _assertText "old" "$(cat "$_scc_dir/full3.cer")"  ||  return
+  _assertText "$_scc_real" "$(cat "$_scc_dir/leaf.cer")"  ||  return
+
+  #a full chain file that cannot be written fails, and a cert that is also
+  #the CA file is written back
+  printf "%s\n" "$_scc_real" >"$_scc_dir/ca.cer"
+  if "$lehome/$PROJECT_ENTRY" _split_cert_chain "$_scc_dir/ca.cer" "$_scc_dir/ca-dir" "$_scc_dir/./ca.cer" 2>/dev/null; then
+    __fail "_split_cert_chain succeeded with a directory as the full chain file."
+    return 1
+  fi
+  _assertText "$_scc_real" "$(cat "$_scc_dir/ca.cer")"  ||  return
+  #and so does a chain
+  printf "%s\n%s\n" "$_scc_leaf" "$_scc_ca" >"$_scc_dir/chain.cer"
+  if "$lehome/$PROJECT_ENTRY" _split_cert_chain "$_scc_dir/chain.cer" "$_scc_dir/ca-dir" "$_scc_dir/ca3.cer" 2>/dev/null; then
+    __fail "_split_cert_chain succeeded with a directory as the full chain file of a chain."
+    return 1
+  fi
+}
+
+#issue() keeps the earlier cert files when the cert downloaded from the CA is
+#incomplete, fails when the cert files cannot be saved, takes a leaf-only
+#cert, and skips an incomplete alternate chain. The CA is stubbed: the order
+#is resumed at finalize.
+_sh_issue_cert_download() {
+  _icd_dir="$(_kl_tmphome)"
+  [ "$_icd_dir" ] || { __fail "Cannot create a temp dir for issue."; return 1; }
+  #same minimal config as le_test_pkcs_export_status: NetBSD openssl has no default one
+  printf "[ req_distinguished_name ]\n[ req ]\ndistinguished_name = req_distinguished_name\n" >"$_icd_dir/req.conf"
+  for _icd_n in leaf ca ca2; do
+    openssl genrsa 2048 >"$_icd_dir/$_icd_n.key" 2>/dev/null
+    openssl req -new -x509 -sha256 -days 1 -key "$_icd_dir/$_icd_n.key" -subj "/CN=$_icd_n.example.com" -config "$_icd_dir/req.conf" -out "$_icd_dir/$_icd_n.cer" >/dev/null 2>&1  ||  { __fail "Cannot create $_icd_n.cer"; return 1; }
+  done
+  _icd_leaf="$(cat "$_icd_dir/leaf.cer")"
+  _icd_ca="$(cat "$_icd_dir/ca.cer")"
+  _icd_ca2="$(cat "$_icd_dir/ca2.cer")"
+  mkdir "$_icd_dir/ca-dir"
+
+  set -- :
+  . "$lehome/$PROJECT_ENTRY" >/dev/null 2>&1
+  LE_WORKING_DIR="$_icd_dir"
+  LE_CONFIG_HOME="$_icd_dir"
+  CERT_HOME="$_icd_dir"
+  NO_ARI=1
+  #sign the existing CSR: no key is made
+  CSR_PATH="$_icd_dir/req.conf"
+  CERT_KEY_PATH="$_icd_dir/none.key"
+  CERT_PATH="$_icd_dir/cert.cer"
+  CERT_FULLCHAIN_PATH="$_icd_dir/fullchain.cer"
+  _initAPI() { :; }
+  _on_before_issue() { :; }
+  _regAccount() { :; }
+  _readcaconf() { :; }
+  _savedomainconf() { :; }
+  _cleardomainconf() { :; }
+  _readdomainconf() { :; }
+  _saveaccountconf() { :; }
+  _clearaccountconf() { :; }
+  _clearup() { :; }
+  _getfile() { echo AA; }
+  _enddate() { :; }
+  _ssldate2time() { :; }
+  _on_issue_err() { _icd_seen="${_icd_seen}error,"; }
+  _on_issue_success() { _icd_seen="${_icd_seen}success,"; }
+  _match_issuer() {
+    _icd_seen="${_icd_seen}match,"
+    [ "$1" = "$CERT_FULLCHAIN_PATH.alt" ]
+  }
+  _send_signed_request() {
+    _icd_seen="$_icd_seen$1,"
+    code=200
+    responseHeaders=""
+    case "$1" in
+    final) response='{"status":"valid","certificate":"cert"}' ;;
+    cert)
+      response="$_icd_primary"
+      responseHeaders="$_icd_headers"
+      ;;
+    alt1) response="$_icd_leaf
+$BEGIN_CERT
+MIIBca" ;;
+    alt2) response="$_icd_leaf
+$_icd_ca2" ;;
+    alt3) response="text $BEGIN_CERT" ;;
+    alt4) response="$BEGIN_CERT
+MIIBleaf
+$END_CERT" ;;
+    alt5)
+      responseHeaders="HTTP/1.1 206 Partial Content"
+      response="$_icd_leaf
+$_icd_ca2"
+      ;;
+    *) return 1 ;;
+    esac
+  }
+  #primary response, its headers, preferred chain, CA file[, cert file]:
+  #prints the calls to the CA and to the hooks, then the status of issue
+  _icd_issue() {
+    (
+      _icd_primary="$1"
+      _icd_headers="$2"
+      CA_CERT_PATH="$4"
+      [ -z "$5" ] || CERT_PATH="$5"
+      _ACME_IS_RENEW=1
+      Le_Vlist='leaf.example.com#verified_ok#auth#http-01#no#auth'
+      Le_OrderFinalize=final
+      _icd_seen=""
+      issue no leaf.example.com no 2048 "" "" "" "" "" "" "" "" "" "" "$3" >"$_icd_dir/issue.out" 2>&1
+      _icd_rc="$?"
+      echo "$_icd_seen$_icd_rc"
+    )
+  }
+  _icd_old() {
+    for _icd_f in cert.cer fullchain.cer ca.cer; do
+      printf "%s\n" old >"$_icd_dir/$_icd_f"
+    done
+  }
+
+  #a valid leaf and a block that is not closed, a BEGIN line cut short or
+  #malformed, no complete block, or a cert file that cannot be written: issue
+  #fails and the earlier cert, full chain and CA files stay
+  _icd_sp="$BEGIN_CERT "
+  for _icd_bad in "$_icd_leaf
+$BEGIN_CERT
+MIIBca" "$_icd_leaf
+${BEGIN_CERT%-}" "$_icd_leaf
+$_icd_sp
+MIIBca
+$END_CERT" "text $BEGIN_CERT" "write" "206" "400"; do
+    _icd_old
+    if [ "$_icd_bad" = "write" ]; then
+      _assertText "final,cert,error,1" "$(_icd_issue "$_icd_leaf" "" "" "$_icd_dir/ca.cer" "$_icd_dir/ca-dir")"  ||  return
+    elif [ "$_icd_bad" = "206" ] || [ "$_icd_bad" = "400" ]; then
+      #a partial response (HTTP 206) that ends after the first cert, or an
+      #error status with a cert in the body
+      _assertText "final,cert,error,1" "$(_icd_issue "$_icd_leaf" "HTTP/1.1 $_icd_bad Status" "" "$_icd_dir/ca.cer")"  ||  return
+    else
+      _assertText "final,cert,error,1" "$(_icd_issue "$_icd_bad" "" "" "$_icd_dir/ca.cer")"  ||  return
+    fi
+    for _icd_f in cert.cer fullchain.cer ca.cer; do
+      _assertText "old" "$(cat "$_icd_dir/$_icd_f")"  ||  return
+    done
+  done
+
+  #the leaf alone (e.g. a Merkle Tree Certificate): the full chain is the
+  #leaf, the CA file is empty, no intermediate CA message
+  _icd_old
+  _assertText "final,cert,success,0" "$(_icd_issue "$_icd_leaf" "" "" "$_icd_dir/ca.cer")"  ||  return
+  _assertText "$_icd_leaf" "$(cat "$_icd_dir/cert.cer")"  ||  return
+  _assertText "$_icd_leaf" "$(cat "$_icd_dir/fullchain.cer")"  ||  return
+  _assertText "empty" "$(test -f "$_icd_dir/ca.cer" && test ! -s "$_icd_dir/ca.cer" && echo empty)"  ||  return
+  _assertText "0" "$(grep -c "The intermediate CA cert is in" "$_icd_dir/issue.out")"  ||  return
+
+  #a chain whose issuer is not the preferred one: the incomplete alternates
+  #are skipped without an issuer check, the complete one is taken
+  _icd_old
+  _assertText "final,cert,match,alt1,alt3,alt2,match,success,0" "$(_icd_issue "$_icd_leaf
+$_icd_ca" 'Link: <alt1>;rel="alternate"
+Link: <alt3>;rel="alternate"
+Link: <alt2>;rel="alternate"' "Test Root" "$_icd_dir/ca.cer")"  ||  return
+  _assertText "$_icd_leaf" "$(cat "$_icd_dir/cert.cer")"  ||  return
+  _assertText "$_icd_ca2" "$(cat "$_icd_dir/ca.cer")"  ||  return
+  _assertText "1" "$(grep -c "The intermediate CA cert is in" "$_icd_dir/issue.out")"  ||  return
+  _assertText "none" "$(test -e "$_icd_dir/cert.cer.alt" || test -e "$_icd_dir/fullchain.cer.alt" || test -e "$_icd_dir/ca.cer.alt" || echo none)"  ||  return
+
+  #an alternate whose files cannot be saved is skipped: the primary chain stays
+  _icd_old
+  mkdir "$_icd_dir/ca5.cer.alt"
+  _assertText "final,cert,match,alt2,success,0" "$(_icd_issue "$_icd_leaf
+$_icd_ca" 'Link: <alt2>;rel="alternate"' "Test Root" "$_icd_dir/ca5.cer")"  ||  return
+  _assertText "$_icd_ca" "$(cat "$_icd_dir/ca5.cer")"  ||  return
+  _assertText "none" "$(test -e "$_icd_dir/cert.cer.alt" || test -e "$_icd_dir/fullchain.cer.alt" || echo none)"  ||  return
+
+  #an alternate cert that does not parse is skipped without an issuer check,
+  #and .alt files left by an earlier attempt are not taken
+  _icd_old
+  printf "%s\n" "$_icd_leaf" "$_icd_ca2" >"$_icd_dir/fullchain.cer.alt"
+  printf "%s\n" "$_icd_ca2" >"$_icd_dir/ca.cer.alt"
+  _assertText "final,cert,match,alt4,success,0" "$(_icd_issue "$_icd_leaf" 'Link: <alt4>;rel="alternate"' "Test Root" "$_icd_dir/ca.cer")"  ||  return
+  _assertText "$_icd_leaf" "$(cat "$_icd_dir/cert.cer")"  ||  return
+  _assertText "none" "$(test -e "$_icd_dir/cert.cer.alt" || test -e "$_icd_dir/fullchain.cer.alt" || test -e "$_icd_dir/ca.cer.alt" || echo none)"  ||  return
+
+  #a partial alternate download (HTTP 206) is skipped: the primary chain stays
+  _icd_old
+  _assertText "final,cert,match,alt5,success,0" "$(_icd_issue "$_icd_leaf
+$_icd_ca" 'Link: <alt5>;rel="alternate"' "Test Root" "$_icd_dir/ca.cer")"  ||  return
+  _assertText "$_icd_ca" "$(cat "$_icd_dir/ca.cer")"  ||  return
+}
+
+#--always-force-new-domain-key: the pre-generated key signs the CSR, but it
+#replaces the domain key, and the next key is pre-generated, only when the new
+#cert is saved. A failed renewal keeps the domain key, the next key and their
+#saved lengths. The staged key of a key length change is swapped the same way.
+_sh_issue_next_key() {
+  if [ "$NO_ECC_CASES" ] || [ "$NO_ECC_384" ]; then
+    _info "Skipped by NO_ECC_CASES or NO_ECC_384"
+    return 0
+  fi
+  _ink_dir="$(_kl_tmphome)"
+  [ "$_ink_dir" ] || { __fail "Cannot create a temp dir for issue."; return 1; }
+  #same minimal config as le_test_pkcs_export_status: NetBSD openssl has no default one
+  printf "[ req_distinguished_name ]\n[ req ]\ndistinguished_name = req_distinguished_name\n" >"$_ink_dir/req.conf"
+  openssl genrsa 2048 >"$_ink_dir/ca-src.key" 2>/dev/null
+  openssl req -new -x509 -sha256 -days 1 -key "$_ink_dir/ca-src.key" -subj "/CN=ca.example.com" -config "$_ink_dir/req.conf" -out "$_ink_dir/ca-src.cer" >/dev/null 2>&1  ||  { __fail "Cannot create ca-src.cer"; return 1; }
+
+  set -- :
+  . "$lehome/$PROJECT_ENTRY" >/dev/null 2>&1
+  LE_WORKING_DIR="$_ink_dir"
+  LE_CONFIG_HOME="$_ink_dir"
+  CERT_HOME="$_ink_dir"
+  NO_ARI=1
+  #a saved next renewal time must not skip the second renewal
+  FORCE=1
+  DOMAIN_CONF="$_ink_dir/d.conf"
+  CERT_KEY_PATH="$_ink_dir/d.key"
+  CSR_PATH="$_ink_dir/d.csr"
+  CERT_PATH="$_ink_dir/d.cer"
+  CERT_FULLCHAIN_PATH="$_ink_dir/fullchain.cer"
+  CA_CERT_PATH="$_ink_dir/ca.cer"
+  for _ink_n in active next; do
+    _createkey ec-256 "$_ink_dir/$_ink_n.saved" >/dev/null 2>&1  ||  { __fail "Cannot create $_ink_n.saved"; return 1; }
+  done
+  _initAPI() { :; }
+  _on_before_issue() { :; }
+  _regAccount() { :; }
+  _readcaconf() { :; }
+  _saveaccountconf() { :; }
+  _clearaccountconf() { :; }
+  _clearup() { :; }
+  _getfile() { echo AA; }
+  _enddate() { :; }
+  _ssldate2time() { :; }
+  _initpath() { :; }
+  _on_issue_err() { _ink_seen="${_ink_seen}error,"; }
+  _on_issue_success() { _ink_seen="${_ink_seen}success,"; }
+  #records the key of the CSR and makes the CSR file, as _createcsr does
+  _createcsr() {
+    _ink_seen="${_ink_seen}csr:${3##*/},"
+    _ink_csr_key="$3"
+    printf "%s\n" csr >"$4"
+  }
+  #a chain whose leaf is for the given key
+  _ink_chain_for() {
+    openssl req -new -x509 -sha256 -days 1 -key "$1" -subj "/CN=d.example.com" -config "$_ink_dir/req.conf" 2>/dev/null
+    cat "$_ink_dir/ca-src.cer"
+  }
+  #_ink_cert: "down" (finalize fails), "auto" (a chain for the key of the
+  #CSR), or the cert response; _ink_empty_next empties the next key file
+  #while the cert is downloaded
+  _send_signed_request() {
+    _ink_seen="$_ink_seen$1,"
+    code=200
+    responseHeaders=""
+    case "$1" in
+    final)
+      [ "$_ink_cert" != "down" ] || return 1
+      response='{"status":"valid","certificate":"cert"}'
+      ;;
+    cert)
+      [ -z "$_ink_empty_next" ] || printf "" >"$CERT_KEY_PATH.next"
+      if [ "$_ink_cert" = "auto" ]; then
+        response="$(_ink_chain_for "$_ink_csr_key")"
+      else
+        response="$_ink_cert"
+      fi
+      ;;
+    *) return 1 ;;
+    esac
+  }
+  #an ec-256 domain key and next key renewed to ec-384 (ec-256 is deprecated):
+  #the pre-generated ec-256 key is used, the next one is ec-384
+  _ink_reset() {
+    cat "$_ink_dir/active.saved" >"$CERT_KEY_PATH"
+    chmod 600 "$CERT_KEY_PATH"
+    cat "$_ink_dir/next.saved" >"$CERT_KEY_PATH.next"
+    printf "Le_Keylength='ec-256'\nLe_NextKeylength='ec-256'\n" >"$DOMAIN_CONF"
+  }
+  #cert response: prints the key of the CSR, the calls to the CA and to the
+  #hooks, then the status of issue
+  _ink_issue() {
+    (
+      _ink_cert="$1"
+      _ACME_IS_RENEW="$_ink_renew"
+      Le_ForceNewDomainKey="$_ink_force"
+      Le_Vlist='d.example.com#verified_ok#auth#http-01#no#auth'
+      Le_OrderFinalize=final
+      _ink_seen=""
+      issue no d.example.com no "$_ink_len" >"$_ink_dir/issue.out" 2>&1
+      _ink_rc="$?"
+      echo "$_ink_seen$_ink_rc"
+    )
+  }
+  _ink_lens() {
+    printf "%s,%s\n" "$(_readdomainconf Le_Keylength)" "$(_readdomainconf Le_NextKeylength)"
+  }
+  #prints "paired" when the cert is for the domain key
+  _ink_paired() {
+    _ink_cpub="$(openssl x509 -in "$CERT_PATH" -pubkey -noout 2>/dev/null)"
+    if [ -n "$_ink_cpub" ] && [ "$_ink_cpub" = "$(openssl pkey -in "$CERT_KEY_PATH" -pubout 2>/dev/null)" ]; then
+      echo paired
+    fi
+  }
+  _ink_curve() {
+    case "$(openssl ec -in "$1" -noout -text 2>/dev/null)" in
+    *secp384r1*) echo secp384r1 ;;
+    *prime256v1*) echo prime256v1 ;;
+    *) echo other ;;
+    esac
+  }
+  _ink_none() {
+    test -e "$1" || echo none
+  }
+
+  _ink_force=1
+  _ink_renew=1
+  _ink_len=ec-384
+  _ink_empty_next=""
+  #the CA is down, or the cert download is incomplete: the pre-generated key
+  #signed the CSR, but the domain key, the next key and the lengths stay
+  for _ink_bad in down "$BEGIN_CERT
+MIIBca"; do
+    _ink_reset
+    _ink_want="csr:d.key.next,final,cert,error,1"
+    [ "$_ink_bad" != "down" ] || _ink_want="csr:d.key.next,final,error,1"
+    _assertText "$_ink_want" "$(_ink_issue "$_ink_bad")"  ||  return
+    _assertText "same" "$(_kl_same "$_ink_dir/active.saved" "$CERT_KEY_PATH")"  ||  return
+    _assertText "same" "$(_kl_same "$_ink_dir/next.saved" "$CERT_KEY_PATH.next")"  ||  return
+    _assertText "ec-256,ec-256" "$(_ink_lens)"  ||  return
+  done
+
+  #the new cert is saved: the pre-generated key replaces the domain key, and a
+  #new ec-384 key is pre-generated
+  _ink_reset
+  _assertText "csr:d.key.next,final,cert,success,0" "$(_ink_issue auto)"  ||  return
+  _assertText "paired" "$(_ink_paired)"  ||  return
+  _assertText "same" "$(_kl_same "$_ink_dir/next.saved" "$CERT_KEY_PATH")"  ||  return
+  _assertText "secp384r1" "$(_ink_curve "$CERT_KEY_PATH.next")"  ||  return
+  _assertText "ec-256,ec-384" "$(_ink_lens)"  ||  return
+  _assertText "none" "$(_ink_none "$CERT_KEY_PATH.new")"  ||  return
+  #the next renewal uses that ec-384 key
+  cat "$CERT_KEY_PATH.next" >"$_ink_dir/next2.saved"
+  _assertText "csr:d.key.next,final,cert,success,0" "$(_ink_issue auto)"  ||  return
+  _assertText "paired" "$(_ink_paired)"  ||  return
+  _assertText "same" "$(_kl_same "$_ink_dir/next2.saved" "$CERT_KEY_PATH")"  ||  return
+  _assertText "changed" "$(_kl_same "$_ink_dir/next2.saved" "$CERT_KEY_PATH.next")"  ||  return
+  _assertText "secp384r1" "$(_ink_curve "$CERT_KEY_PATH.next")"  ||  return
+  _assertText "ec-384,ec-384" "$(_ink_lens)"  ||  return
+  #a conf of an older version saved no next key length: the pre-generated key
+  #has the domain key's length
+  _ink_reset
+  printf "Le_Keylength='ec-256'\n" >"$DOMAIN_CONF"
+  _assertText "csr:d.key.next,final,cert,success,0" "$(_ink_issue auto)"  ||  return
+  _assertText "paired" "$(_ink_paired)"  ||  return
+  _assertText "ec-256,ec-384" "$(_ink_lens)"  ||  return
+
+  #the next key cannot be pre-generated: the cert and its key are saved, and
+  #the key in use is not left behind as the next key
+  _ink_reset
+  (
+    _createkey() { return 1; }
+    _ink_issue auto >"$_ink_dir/result.txt"
+  )
+  _assertText "csr:d.key.next,final,cert,success,0" "$(cat "$_ink_dir/result.txt")"  ||  return
+  _assertText "paired" "$(_ink_paired)"  ||  return
+  _assertText "same" "$(_kl_same "$_ink_dir/next.saved" "$CERT_KEY_PATH")"  ||  return
+  _assertText "none" "$(_ink_none "$CERT_KEY_PATH.next")"  ||  return
+  _assertText "ec-256,ec-256" "$(_ink_lens)"  ||  return
+
+  #the staged key cannot be read at the swap, or is emptied before it: issue
+  #fails; the cert files are the new cert's, and its key stays in the next key
+  #file unless that was emptied
+  _ink_reset
+  (
+    cat() {
+      if [ "$1" = "$CERT_KEY_PATH.next" ]; then
+        return 1
+      fi
+      command cat "$@"
+    }
+    _ink_issue auto >"$_ink_dir/result.txt"
+  )
+  _assertText "csr:d.key.next,final,cert,error,1" "$(cat "$_ink_dir/result.txt")"  ||  return
+  _assertText "same" "$(_kl_same "$_ink_dir/next.saved" "$CERT_KEY_PATH.next")"  ||  return
+  _assertText "ec-256,ec-256" "$(_ink_lens)"  ||  return
+  _ink_reset
+  _ink_empty_next=1
+  _assertText "csr:d.key.next,final,cert,error,1" "$(_ink_issue "$(_ink_chain_for "$_ink_dir/next.saved")")"  ||  return
+  _ink_empty_next=""
+  _assertText "same" "$(_kl_same "$_ink_dir/active.saved" "$CERT_KEY_PATH")"  ||  return
+  _assertText "ec-256,ec-256" "$(_ink_lens)"  ||  return
+
+  #the domain key path is a directory: issue fails before the order
+  _ink_reset
+  mkdir "$_ink_dir/key-dir"
+  cat "$_ink_dir/next.saved" >"$_ink_dir/key-dir.next"
+  printf "%s\n" x >"$_ink_dir/key-dir/x"
+  (
+    CERT_KEY_PATH="$_ink_dir/key-dir"
+    CSR_PATH="$_ink_dir/key-dir.csr"
+    _ink_issue auto >"$_ink_dir/result.txt"
+  )
+  _ink_dirres="$(cat "$_ink_dir/result.txt")"
+  case "$_ink_dirres" in
+  *final*) _ink_dirres="ordered: $_ink_dirres" ;;
+  *error,1) _ink_dirres="refused" ;;
+  esac
+  _assertText "refused" "$_ink_dirres"  ||  return
+  _assertText "same" "$(_kl_same "$_ink_dir/next.saved" "$_ink_dir/key-dir.next")"  ||  return
+
+  #a missing domain key cannot be made from the pre-generated key: issue
+  #fails before the CSR, and the next key stays
+  _ink_reset
+  mv "$CERT_KEY_PATH" "$_ink_dir/moved.key"
+  (
+    #no CSR either, else it would be signed as the user's own
+    CSR_PATH="$_ink_dir/nokey.csr"
+    cat() {
+      if [ "$1" = "$CERT_KEY_PATH.next" ]; then
+        return 1
+      fi
+      command cat "$@"
+    }
+    _ink_issue auto >"$_ink_dir/result.txt"
+  )
+  _assertText "error,1" "$(cat "$_ink_dir/result.txt")"  ||  return
+  _assertText "same" "$(_kl_same "$_ink_dir/next.saved" "$CERT_KEY_PATH.next")"  ||  return
+  #the empty domain key file left then cannot be made private: issue fails
+  #before the key is written into it
+  (
+    CSR_PATH="$_ink_dir/nokey.csr"
+    chmod() { return 1; }
+    _ink_issue auto >"$_ink_dir/result.txt"
+  )
+  _assertText "error,1" "$(cat "$_ink_dir/result.txt")"  ||  return
+  _assertText "" "$(cat "$CERT_KEY_PATH")"  ||  return
+  #with chmod working, that empty file is made private and gets the key
+  chmod 644 "$CERT_KEY_PATH"
+  (
+    CSR_PATH="$_ink_dir/nokey.csr"
+    _ink_issue auto >"$_ink_dir/result.txt"
+  )
+  _assertText "csr:d.key,final,cert,success,0" "$(cat "$_ink_dir/result.txt")"  ||  return
+  _assertText "paired" "$(_ink_paired)"  ||  return
+  _assertText "same" "$(_kl_same "$_ink_dir/next.saved" "$CERT_KEY_PATH")"  ||  return
+  printf "" >"$_ink_dir/perm-600.probe"
+  chmod 600 "$_ink_dir/perm-600.probe"
+  if [ "$(find "$_ink_dir/perm-600.probe" -perm 600 -print 2>/dev/null)" ]; then
+    _assertText "$CERT_KEY_PATH" "$(find "$CERT_KEY_PATH" -perm 600 -print)"  ||  return
+  fi
+
+  #the domain key cannot be written (not for root): issue fails before the
+  #order, and the keys stay
+  printf "" >"$_ink_dir/perm-ro.probe"
+  chmod 400 "$_ink_dir/perm-ro.probe"
+  if [ ! -w "$_ink_dir/perm-ro.probe" ]; then
+    _ink_reset
+    chmod 400 "$CERT_KEY_PATH"
+    _assertText "csr:d.key.next,error,1" "$(_ink_issue auto)"  ||  return
+    chmod 600 "$CERT_KEY_PATH"
+    _assertText "same" "$(_kl_same "$_ink_dir/active.saved" "$CERT_KEY_PATH")"  ||  return
+    _assertText "same" "$(_kl_same "$_ink_dir/next.saved" "$CERT_KEY_PATH.next")"  ||  return
+  fi
+
+  #no domain key file (e.g. a restored domain dir): there is nothing to keep,
+  #the pre-generated key is the domain key at once, made private whatever the
+  #umask, and the next key is made again; a retry after a failure goes on
+  #with them, not with the CSR as if it were the user's
+  _ink_reset
+  mv "$CERT_KEY_PATH" "$_ink_dir/moved.key"
+  (
+    CSR_PATH="$_ink_dir/restored.csr"
+    umask 022
+    _ink_issue down >"$_ink_dir/result.txt"
+    cat "$CERT_KEY_PATH.next" >"$_ink_dir/next4.saved"
+    _ink_issue auto >>"$_ink_dir/result.txt"
+  )
+  _assertText "csr:d.key,final,error,1
+csr:d.key.next,final,cert,success,0" "$(cat "$_ink_dir/result.txt")"  ||  return
+  _assertText "paired" "$(_ink_paired)"  ||  return
+  _assertText "same" "$(_kl_same "$_ink_dir/next4.saved" "$CERT_KEY_PATH")"  ||  return
+  printf "" >"$_ink_dir/perm-rw.probe"
+  chmod 600 "$_ink_dir/perm-rw.probe"
+  if [ "$(find "$_ink_dir/perm-rw.probe" -perm 600 -print 2>/dev/null)" ]; then
+    _assertText "$CERT_KEY_PATH" "$(find "$CERT_KEY_PATH" -perm 600 -print)"  ||  return
+  fi
+
+  #no usable pre-generated key (none, an empty file, the newline an older
+  #version left, or a cut key): the renewal stages a new key and makes the
+  #next key again, and a failed renewal keeps the domain key
+  _ink_len=ec-256
+  for _ink_next in none empty newline cut; do
+    _ink_reset
+    case "$_ink_next" in
+    none) mv "$CERT_KEY_PATH.next" "$_ink_dir/moved.next" ;;
+    empty) printf "" >"$CERT_KEY_PATH.next" ;;
+    newline) echo "" >"$CERT_KEY_PATH.next" ;;
+    cut) printf "%s\n" "-----BEGIN EC PRIVATE KEY-----" >"$CERT_KEY_PATH.next" ;;
+    esac
+    _assertText "csr:d.key.new,final,error,1 $_ink_next" "$(_ink_issue down) $_ink_next"  ||  return
+    _assertText "same" "$(_kl_same "$_ink_dir/active.saved" "$CERT_KEY_PATH")"  ||  return
+    _assertText "prime256v1" "$(_ink_curve "$CERT_KEY_PATH.next")"  ||  return
+    _assertText "ec-256,ec-256" "$(_ink_lens)"  ||  return
+  done
+  #the retry uses the next key made then
+  cat "$CERT_KEY_PATH.next" >"$_ink_dir/next3.saved"
+  _assertText "csr:d.key.next,final,cert,success,0" "$(_ink_issue auto)"  ||  return
+  _assertText "paired" "$(_ink_paired)"  ||  return
+  _assertText "same" "$(_kl_same "$_ink_dir/next3.saved" "$CERT_KEY_PATH")"  ||  return
+  #no pre-generated key and a new key cannot be made: issue fails before the
+  #CSR, and the domain key stays
+  _ink_reset
+  mv "$CERT_KEY_PATH.next" "$_ink_dir/moved.next"
+  (
+    _createkey() { return 1; }
+    _ink_issue auto >"$_ink_dir/result.txt"
+  )
+  _assertText "error,1" "$(cat "$_ink_dir/result.txt")"  ||  return
+  _assertText "same" "$(_kl_same "$_ink_dir/active.saved" "$CERT_KEY_PATH")"  ||  return
+  #the staged new key cannot be read at the swap: issue fails, and the new
+  #cert's key stays in the staged file
+  _ink_reset
+  mv "$CERT_KEY_PATH.next" "$_ink_dir/moved.next"
+  (
+    cat() {
+      if [ "$1" = "$CERT_KEY_PATH.new" ]; then
+        return 1
+      fi
+      command cat "$@"
+    }
+    _ink_issue auto >"$_ink_dir/result.txt"
+  )
+  _assertText "csr:d.key.new,final,cert,error,1" "$(cat "$_ink_dir/result.txt")"  ||  return
+  _assertText "prime256v1" "$(_ink_curve "$CERT_KEY_PATH.new")"  ||  return
+  #no pre-generated key and the cert is saved: the staged key is the domain key
+  _ink_reset
+  mv "$CERT_KEY_PATH.next" "$_ink_dir/moved.next"
+  _assertText "csr:d.key.new,final,cert,success,0" "$(_ink_issue auto)"  ||  return
+  _assertText "paired" "$(_ink_paired)"  ||  return
+  _assertText "changed" "$(_kl_same "$_ink_dir/active.saved" "$CERT_KEY_PATH")"  ||  return
+  _assertText "none" "$(_ink_none "$CERT_KEY_PATH.new")"  ||  return
+  _assertText "prime256v1" "$(_ink_curve "$CERT_KEY_PATH.next")"  ||  return
+
+  #a new issue, not a renewal, uses a pre-generated key of its length
+  _ink_renew=""
+  _ink_reset
+  _assertText "csr:d.key.next,final,cert,success,0" "$(_ink_issue auto)"  ||  return
+  _assertText "paired" "$(_ink_paired)"  ||  return
+  _assertText "changed" "$(_kl_same "$_ink_dir/next.saved" "$CERT_KEY_PATH.next")"  ||  return
+  _assertText "prime256v1" "$(_ink_curve "$CERT_KEY_PATH.next")"  ||  return
+  _assertText "ec-256,ec-256" "$(_ink_lens)"  ||  return
+  _ink_renew=1
+
+  #without --always-force-new-domain-key the renewal to ec-384 stages a new
+  #key: it replaces the domain key when the new cert is saved
+  _ink_force=""
+  _ink_len=ec-384
+  _ink_reset
+  _assertText "csr:d.key.new,final,cert,success,0" "$(_ink_issue auto)"  ||  return
+  _assertText "paired" "$(_ink_paired)"  ||  return
+  _assertText "secp384r1" "$(_ink_curve "$CERT_KEY_PATH")"  ||  return
+  _assertText "none" "$(_ink_none "$CERT_KEY_PATH.new")"  ||  return
+  _assertText "ec-384,ec-256" "$(_ink_lens)"  ||  return
+}
+
+_sh_to_pkcs_ca_file() {
+  _tpc_dir="$(_kl_tmphome)"
+  [ "$_tpc_dir" ] || { __fail "Cannot create a temp dir for _toPkcs."; return 1; }
+  #same minimal config as le_test_pkcs_export_status: NetBSD openssl has no default one
+  printf "[ req_distinguished_name ]\n[ req ]\ndistinguished_name = req_distinguished_name\n" >"$_tpc_dir/req.conf"
+  for _tpc_n in leaf ca; do
+    openssl genrsa 2048 >"$_tpc_dir/$_tpc_n.key" 2>/dev/null
+    openssl req -new -x509 -sha256 -days 1 -key "$_tpc_dir/$_tpc_n.key" -subj "/CN=$_tpc_n.example.com" -config "$_tpc_dir/req.conf" -out "$_tpc_dir/$_tpc_n.cer" >/dev/null 2>&1
+  done
+  : >"$_tpc_dir/empty.cer"
+
+  #a leaf-only cert (e.g. a Merkle Tree Certificate) has an empty CA file: the
+  #PFX holds the cert alone; a CA file adds its cert; a missing one fails. The
+  #form without a password is in _sh_to_pkcs_args: openssl would prompt.
+  _tpc_leafpub="$(openssl pkey -in "$_tpc_dir/leaf.key" -pubout)"  ||  { __fail "Cannot read the public key of leaf.key"; return 1; }
+  [ "$_tpc_leafpub" ]  ||  { __fail "No public key in leaf.key"; return 1; }
+  _tpc_i=0
+  for _tpc_ca in empty.cer ca.cer missing.cer; do
+    for _tpc_args in "pw" "pw name" "pw name caname"; do
+      #a new output file each time, so an earlier PFX cannot stand in
+      _tpc_i="$(_math "$_tpc_i" + 1)"
+      _tpc_out="$_tpc_dir/out$_tpc_i.pfx"
+      DOMAIN_CONF="$_tpc_dir/d.conf" "$lehome/$PROJECT_ENTRY" _toPkcs "$_tpc_out" "$_tpc_dir/leaf.key" "$_tpc_dir/leaf.cer" "$_tpc_dir/$_tpc_ca" $_tpc_args >/dev/null 2>&1
+      _tpc_rc="$?"
+      if [ "$_tpc_ca" = "missing.cer" ]; then
+        _assertText "1" "$_tpc_rc"  ||  return
+        continue
+      fi
+      _assertText "0" "$_tpc_rc"  ||  return
+      _tpc_p12="$(openssl pkcs12 -in "$_tpc_out" -nokeys -passin pass:pw 2>/dev/null)"  ||  { __fail "Cannot read the PFX of $_tpc_ca $_tpc_args"; return 1; }
+      _tpc_n=1
+      [ "$_tpc_ca" = "ca.cer" ] && _tpc_n=2
+      _assertText "$_tpc_n" "$(printf "%s\n" "$_tpc_p12" | grep -c "^$BEGIN_CERT")"  ||  return
+      #the key in the PFX is the leaf's
+      _tpc_key="$(openssl pkcs12 -in "$_tpc_out" -nocerts -nodes -passin pass:pw 2>/dev/null)"  ||  { __fail "Cannot read the key of the PFX of $_tpc_ca $_tpc_args"; return 1; }
+      _tpc_pub="$(printf "%s\n" "$_tpc_key" | openssl pkey -pubout 2>/dev/null)"  ||  { __fail "Cannot read the public key of the PFX of $_tpc_ca $_tpc_args"; return 1; }
+      _assertText "$_tpc_leafpub" "$_tpc_pub"  ||  return
+    done
+  done
+
+  #an empty CA file next to a full chain that is not the cert alone (one with
+  #a CA cert after an interrupted write, an empty or cut one, another cert, a
+  #directory or a missing file) fails; next to the cert alone it does not
+  cat "$_tpc_dir/leaf.cer" "$_tpc_dir/ca.cer" >"$_tpc_dir/fullchain.cer"
+  printf "%s\n" "$BEGIN_CERT" >"$_tpc_dir/broken.cer"
+  mkdir "$_tpc_dir/full-dir"
+  for _tpc_full in fullchain.cer empty.cer broken.cer ca.cer full-dir absent.cer; do
+    DOMAIN_CONF="$_tpc_dir/d.conf" CERT_FULLCHAIN_PATH="$_tpc_dir/$_tpc_full" "$lehome/$PROJECT_ENTRY" _toPkcs "$_tpc_dir/chain.pfx" "$_tpc_dir/leaf.key" "$_tpc_dir/leaf.cer" "$_tpc_dir/empty.cer" pw >/dev/null 2>&1
+    _assertText "1" "$?"  ||  return
+  done
+  DOMAIN_CONF="$_tpc_dir/d.conf" CERT_FULLCHAIN_PATH="$_tpc_dir/leaf.cer" "$lehome/$PROJECT_ENTRY" _toPkcs "$_tpc_dir/leaf.pfx" "$_tpc_dir/leaf.key" "$_tpc_dir/leaf.cer" "$_tpc_dir/empty.cer" pw >/dev/null 2>&1
+  _assertText "0" "$?"  ||  return
+}
+
+_sh_to_pkcs_args() {
+  _tpa_dir="$(_kl_tmphome)"
+  [ "$_tpa_dir" ] || { __fail "Cannot create a temp dir for _toPkcs."; return 1; }
+  : >"$_tpa_dir/empty.cer"
+  printf "%s\n" ca >"$_tpa_dir/ca.cer"
+  set -- :
+  . "$lehome/$PROJECT_ENTRY" >/dev/null 2>&1
+  _savedomainconf() { :; }
+  _tpa_probe() { _tpa_seen="$*"; }
+  ACME_OPENSSL_BIN=_tpa_probe
+  _tpa_base="pkcs12 -export -out out -inkey key -in leaf"
+
+  #the form without a password, which openssl would prompt for: -certfile for
+  #a CA file that is missing or not empty; the caller's arguments are kept
+  set -- left right
+  _toPkcs out key leaf "$_tpa_dir/empty.cer"
+  _assertText "$_tpa_base" "$_tpa_seen"  ||  return
+  _toPkcs out key leaf "$_tpa_dir/ca.cer"
+  _assertText "$_tpa_base -certfile $_tpa_dir/ca.cer" "$_tpa_seen"  ||  return
+  _toPkcs out key leaf "$_tpa_dir/missing.cer"
+  _assertText "$_tpa_base -certfile $_tpa_dir/missing.cer" "$_tpa_seen"  ||  return
+  _assertText "2:left:right" "$#:$1:$2"  ||  return
+
+  #the named forms keep their options after the CA file
+  _toPkcs out key leaf "$_tpa_dir/empty.cer" pw name caname
+  _assertText "$_tpa_base -password pass:pw -name name -caname caname" "$_tpa_seen"  ||  return
+  _toPkcs out key leaf "$_tpa_dir/ca.cer" pw name
+  _assertText "$_tpa_base -certfile $_tpa_dir/ca.cer -password pass:pw -name name" "$_tpa_seen"  ||  return
+}
+
+_sh_fortigate_empty_ca() {
+  _fge_dir="$(_kl_tmphome)"
+  [ "$_fge_dir" ] || { __fail "Cannot create a temp dir for fortigate."; return 1; }
+  printf "%s\n" key >"$_fge_dir/key"
+  printf "%s\n" "$BEGIN_CERT" leaf "$END_CERT" >"$_fge_dir/full"
+  : >"$_fge_dir/empty.cer"
+  printf "%s\n" ca >"$_fge_dir/ca.cer"
+  mkdir "$_fge_dir/ca-dir"
+  . "$lehome/deploy/fortigate.sh"  ||  { __fail "Cannot load deploy/fortigate.sh"; return 1; }
+  _savedeployconf() { :; }
+  _getdeployconf() { :; }
+  _fortigate_deployer() { _fge_seen="${_fge_seen}import,"; }
+  _fortigate_upload_ca_cert() { _fge_seen="${_fge_seen}ca,"; }
+  _fortigate_set_active_web_cert() { _fge_seen="${_fge_seen}active"; }
+  _fortigate_cleanup_previous_certificate() { :; }
+  FGT_HOST=fw.example.com
+  FGT_TOKEN=test
+
+  #a leaf-only cert (e.g. a Merkle Tree Certificate) has an empty CA file: no
+  #CA import, nor for a directory (its size is not 0 on most systems); a CA
+  #file is imported before the activation
+  for _fge_ca in empty.cer ca-dir ca.cer; do
+    _fge_seen=""
+    fortigate_deploy fw.example.com "$_fge_dir/key" "$_fge_dir/full" "$_fge_dir/$_fge_ca" "$_fge_dir/full" >/dev/null 2>&1  ||  { __fail "fortigate_deploy failed with $_fge_ca"; return 1; }
+    _fge_want="import,active"
+    [ "$_fge_ca" = "ca.cer" ] && _fge_want="import,ca,active"
+    _assertText "$_fge_want" "$_fge_seen"  ||  return
+  done
+
+  #an empty CA file next to a full chain that is not the cert alone (one with
+  #a CA cert, an empty or a cut one) is an error, before anything is imported
+  printf "%s\n" "$BEGIN_CERT" leaf "$END_CERT" "$BEGIN_CERT" ca "$END_CERT" >"$_fge_dir/chain"
+  printf "%s\n" "$BEGIN_CERT" >"$_fge_dir/broken"
+  for _fge_full in chain empty.cer broken; do
+    _fge_seen=""
+    if fortigate_deploy fw.example.com "$_fge_dir/key" "$_fge_dir/full" "$_fge_dir/empty.cer" "$_fge_dir/$_fge_full" >/dev/null 2>&1; then
+      __fail "fortigate_deploy succeeded with an empty CA file next to $_fge_full."
+      return 1
+    fi
+    _assertText "" "$_fge_seen"  ||  return
+  done
 }
 
 
