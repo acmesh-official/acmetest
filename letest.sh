@@ -4724,6 +4724,12 @@ $_scc_ca" "$(cat "$_scc_dir/fullchain.cer")"  ||  return
   fi
   _assertText "old" "$(cat "$_scc_dir/full3.cer")"  ||  return
   _assertText "$_scc_real" "$(cat "$_scc_dir/leaf.cer")"  ||  return
+  #and so does a chain, whose CA file is written last
+  printf "%s\n%s\n" "$_scc_leaf" "$_scc_ca" >"$_scc_dir/chain4.cer"
+  if "$lehome/$PROJECT_ENTRY" _split_cert_chain "$_scc_dir/chain4.cer" "$_scc_dir/full4.cer" "$_scc_dir/ca-dir" 2>/dev/null; then
+    __fail "_split_cert_chain succeeded with a directory as the CA file of a chain."
+    return 1
+  fi
 
   #a full chain file that cannot be written fails, and a cert that is also
   #the CA file is written back
@@ -4735,10 +4741,13 @@ $_scc_ca" "$(cat "$_scc_dir/fullchain.cer")"  ||  return
   _assertText "$_scc_real" "$(cat "$_scc_dir/ca.cer")"  ||  return
   #and so does a chain
   printf "%s\n%s\n" "$_scc_leaf" "$_scc_ca" >"$_scc_dir/chain.cer"
+  printf "%s\n" old >"$_scc_dir/ca3.cer"
   if "$lehome/$PROJECT_ENTRY" _split_cert_chain "$_scc_dir/chain.cer" "$_scc_dir/ca-dir" "$_scc_dir/ca3.cer" 2>/dev/null; then
     __fail "_split_cert_chain succeeded with a directory as the full chain file of a chain."
     return 1
   fi
+  _assertText "$(printf "%s\n%s\n" "$_scc_leaf" "$_scc_ca")" "$(cat "$_scc_dir/chain.cer")"  ||  return
+  _assertText "old" "$(cat "$_scc_dir/ca3.cer")"  ||  return
 }
 
 #issue() keeps the earlier cert files when the cert downloaded from the CA is
@@ -4873,6 +4882,27 @@ $END_CERT" "text $BEGIN_CERT" "write" "206" "400"; do
   _assertText "$_icd_leaf" "$(cat "$_icd_dir/fullchain.cer")"  ||  return
   _assertText "empty" "$(test -f "$_icd_dir/ca.cer" && test ! -s "$_icd_dir/ca.cer" && echo empty)"  ||  return
   _assertText "0" "$(grep -c "The intermediate CA cert is in" "$_icd_dir/issue.out")"  ||  return
+
+  #the leaf alone or a chain, and a full chain or CA file that cannot be
+  #written: issue fails before the earlier cert files change
+  for _icd_chain in "$_icd_leaf" "$_icd_leaf
+$_icd_ca"; do
+    _icd_old
+    _assertText "final,cert,error,1" "$(CERT_FULLCHAIN_PATH="$_icd_dir/ca-dir"; _icd_issue "$_icd_chain" "" "" "$_icd_dir/ca.cer")"  ||  return
+    _assertText "final,cert,error,1" "$(_icd_issue "$_icd_chain" "" "" "$_icd_dir/ca-dir")"  ||  return
+    for _icd_f in cert.cer fullchain.cer ca.cer; do
+      _assertText "old" "$(cat "$_icd_dir/$_icd_f")"  ||  return
+    done
+  done
+  #a cert block that openssl cannot read fails when the cert is split, and
+  #the full chain and CA files stay
+  _icd_old
+  _assertText "final,cert,error,1" "$(_icd_issue "$BEGIN_CERT
+MIIBca
+$END_CERT" "" "" "$_icd_dir/ca.cer")"  ||  return
+  _assertText "1" "$(grep -c "Cannot split the cert" "$_icd_dir/issue.out")"  ||  return
+  _assertText "old" "$(cat "$_icd_dir/fullchain.cer")"  ||  return
+  _assertText "old" "$(cat "$_icd_dir/ca.cer")"  ||  return
 
   #a chain whose issuer is not the preferred one: the incomplete alternates
   #are skipped without an issuer check, the complete one is taken
@@ -5047,6 +5077,25 @@ MIIBca"; do
     [ "$_ink_bad" != "down" ] || _ink_want="csr:d.key.next,final,error,1"
     _assertText "$_ink_want" "$(_ink_issue "$_ink_bad")"  ||  return
     _assertText "same" "$(_kl_same "$_ink_dir/active.saved" "$CERT_KEY_PATH")"  ||  return
+    _assertText "same" "$(_kl_same "$_ink_dir/next.saved" "$CERT_KEY_PATH.next")"  ||  return
+    _assertText "ec-256,ec-256" "$(_ink_lens)"  ||  return
+  done
+  #the full chain or CA file cannot be written: issue fails before the cert
+  #changes, so the earlier cert and the domain key stay a pair, and the next
+  #key and the lengths stay
+  _ink_reset
+  _ink_chain_for "$CERT_KEY_PATH" >"$CERT_PATH"
+  for _ink_out in fullchain ca; do
+    (
+      if [ "$_ink_out" = "fullchain" ]; then
+        CERT_FULLCHAIN_PATH="$_ink_dir"
+      else
+        CA_CERT_PATH="$_ink_dir"
+      fi
+      _ink_issue auto >"$_ink_dir/result.txt"
+    )
+    _assertText "csr:d.key.next,final,cert,error,1" "$(cat "$_ink_dir/result.txt")"  ||  return
+    _assertText "paired" "$(_ink_paired)"  ||  return
     _assertText "same" "$(_kl_same "$_ink_dir/next.saved" "$CERT_KEY_PATH.next")"  ||  return
     _assertText "ec-256,ec-256" "$(_ink_lens)"  ||  return
   done
