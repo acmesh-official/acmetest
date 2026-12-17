@@ -4817,6 +4817,10 @@ $_icd_ca2" ;;
     alt4) response="$BEGIN_CERT
 MIIBleaf
 $END_CERT" ;;
+    alt6) response="$BEGIN_CERT
+MIIBleaf
+$END_CERT
+$_icd_ca2" ;;
     alt5)
       responseHeaders="HTTP/1.1 206 Partial Content"
       response="$_icd_leaf
@@ -4906,6 +4910,15 @@ $END_CERT" "" "" "$_icd_dir/ca.cer")"  ||  return
   for _icd_f in cert.cer fullchain.cer ca.cer; do
     _assertText "old" "$(cat "$_icd_dir/$_icd_f")"  ||  return
   done
+  #and so does a chain whose leaf openssl cannot read (openssl 3 would take
+  #the CA cert after it)
+  _assertText "final,cert,error,1" "$(_icd_issue "$BEGIN_CERT
+MIIBca
+$END_CERT
+$_icd_ca" "" "" "$_icd_dir/ca.cer")"  ||  return
+  for _icd_f in cert.cer fullchain.cer ca.cer; do
+    _assertText "old" "$(cat "$_icd_dir/$_icd_f")"  ||  return
+  done
 
   #a chain whose issuer is not the preferred one: the incomplete alternates
   #are skipped without an issuer check, the complete one is taken
@@ -4935,6 +4948,21 @@ $_icd_ca" 'Link: <alt2>;rel="alternate"' "Test Root" "$_icd_dir/ca5.cer")"  ||  
   _assertText "final,cert,match,alt4,success,0" "$(_icd_issue "$_icd_leaf" 'Link: <alt4>;rel="alternate"' "Test Root" "$_icd_dir/ca.cer")"  ||  return
   _assertText "$_icd_leaf" "$(cat "$_icd_dir/cert.cer")"  ||  return
   _assertText "none" "$(test -e "$_icd_dir/cert.cer.alt" || test -e "$_icd_dir/fullchain.cer.alt" || test -e "$_icd_dir/ca.cer.alt" || echo none)"  ||  return
+  #and so is a chain whose leaf does not parse (the split reads no leaf of a
+  #chain, and its CA cert would match the issuer): the .alt files left by an
+  #earlier attempt are removed, and the next alternate is still tried
+  _icd_old
+  for _icd_f in cert.cer fullchain.cer ca.cer; do
+    printf "%s\n" stale >"$_icd_dir/$_icd_f.alt"
+  done
+  _assertText "final,cert,match,alt6,success,0" "$(_icd_issue "$_icd_leaf" 'Link: <alt6>;rel="alternate"' "Test Root" "$_icd_dir/ca.cer")"  ||  return
+  _assertText "$_icd_leaf" "$(cat "$_icd_dir/cert.cer")"  ||  return
+  _assertText "1" "$(grep -c "cannot be read" "$_icd_dir/issue.out")"  ||  return
+  _assertText "none" "$(test -e "$_icd_dir/cert.cer.alt" || test -e "$_icd_dir/fullchain.cer.alt" || test -e "$_icd_dir/ca.cer.alt" || echo none)"  ||  return
+  _icd_old
+  _assertText "final,cert,match,alt6,alt2,match,success,0" "$(_icd_issue "$_icd_leaf" 'Link: <alt6>;rel="alternate"
+Link: <alt2>;rel="alternate"' "Test Root" "$_icd_dir/ca.cer")"  ||  return
+  _assertText "$_icd_ca2" "$(cat "$_icd_dir/ca.cer")"  ||  return
 
   #a partial alternate download (HTTP 206) is skipped: the primary chain stays
   _icd_old
