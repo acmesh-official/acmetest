@@ -4890,19 +4890,22 @@ $_icd_ca"; do
     _icd_old
     _assertText "final,cert,error,1" "$(CERT_FULLCHAIN_PATH="$_icd_dir/ca-dir"; _icd_issue "$_icd_chain" "" "" "$_icd_dir/ca.cer")"  ||  return
     _assertText "final,cert,error,1" "$(_icd_issue "$_icd_chain" "" "" "$_icd_dir/ca-dir")"  ||  return
+    #a full chain file in a directory that does not exist
+    _assertText "final,cert,error,1" "$(CERT_FULLCHAIN_PATH="$_icd_dir/missing/fullchain.cer"; _icd_issue "$_icd_chain" "" "" "$_icd_dir/ca.cer")"  ||  return
     for _icd_f in cert.cer fullchain.cer ca.cer; do
       _assertText "old" "$(cat "$_icd_dir/$_icd_f")"  ||  return
     done
   done
-  #a cert block that openssl cannot read fails when the cert is split, and
-  #the full chain and CA files stay
+  #a cert block that openssl cannot read fails before the earlier cert
+  #files change
   _icd_old
   _assertText "final,cert,error,1" "$(_icd_issue "$BEGIN_CERT
 MIIBca
 $END_CERT" "" "" "$_icd_dir/ca.cer")"  ||  return
-  _assertText "1" "$(grep -c "Cannot split the cert" "$_icd_dir/issue.out")"  ||  return
-  _assertText "old" "$(cat "$_icd_dir/fullchain.cer")"  ||  return
-  _assertText "old" "$(cat "$_icd_dir/ca.cer")"  ||  return
+  _assertText "1" "$(grep -c "cannot be read" "$_icd_dir/issue.out")"  ||  return
+  for _icd_f in cert.cer fullchain.cer ca.cer; do
+    _assertText "old" "$(cat "$_icd_dir/$_icd_f")"  ||  return
+  done
 
   #a chain whose issuer is not the preferred one: the incomplete alternates
   #are skipped without an issuer check, the complete one is taken
@@ -5080,19 +5083,26 @@ MIIBca"; do
     _assertText "same" "$(_kl_same "$_ink_dir/next.saved" "$CERT_KEY_PATH.next")"  ||  return
     _assertText "ec-256,ec-256" "$(_ink_lens)"  ||  return
   done
-  #the full chain or CA file cannot be written: issue fails before the cert
-  #changes, so the earlier cert and the domain key stay a pair, and the next
-  #key and the lengths stay
+  #the full chain or CA file cannot be written, or the cert cannot be read:
+  #issue fails before the cert changes, so the earlier cert and the domain
+  #key stay a pair, and the next key and the lengths stay
   _ink_reset
   _ink_chain_for "$CERT_KEY_PATH" >"$CERT_PATH"
-  for _ink_out in fullchain ca; do
+  for _ink_out in fullchain ca missing unreadable; do
     (
+      _ink_resp=auto
       if [ "$_ink_out" = "fullchain" ]; then
         CERT_FULLCHAIN_PATH="$_ink_dir"
-      else
+      elif [ "$_ink_out" = "ca" ]; then
         CA_CERT_PATH="$_ink_dir"
+      elif [ "$_ink_out" = "missing" ]; then
+        CA_CERT_PATH="$_ink_dir/missing/ca.cer"
+      else
+        _ink_resp="$BEGIN_CERT
+MIIBca
+$END_CERT"
       fi
-      _ink_issue auto >"$_ink_dir/result.txt"
+      _ink_issue "$_ink_resp" >"$_ink_dir/result.txt"
     )
     _assertText "csr:d.key.next,final,cert,error,1" "$(cat "$_ink_dir/result.txt")"  ||  return
     _assertText "paired" "$(_ink_paired)"  ||  return
