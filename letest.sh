@@ -3000,6 +3000,8 @@ le_test_keylength_renew_staged() {
   _assertText "secp384r1" "$_krs_curve"  ||  return
   #the CSR sent to the CA is for the staged key
   _assertText "secp384r1" "$($lehome/$PROJECT_ENTRY _readKeyLengthFromCSR "$_krs_dir/$_krs_d.csr")"  ||  return
+  #the ec-256 key is backed up before the order
+  _assertText "same" "$(_kl_same "$_krs_home/key.saved" "$_krs_dir/backup/key.ec-256.bak")"  ||  return
 
   rm -rf "$_krs_home"
 }
@@ -3049,6 +3051,8 @@ le_test_keylength_next_key_local() {
     _assertText "$_knl_lens" "$(DOMAIN_CONF="$_knl_conf" $lehome/$PROJECT_ENTRY _readdomainconf Le_Keylength),$(DOMAIN_CONF="$_knl_conf" $lehome/$PROJECT_ENTRY _readdomainconf Le_NextKeylength)"  ||  return
     _assertText "$_knl_next_pub" "$(openssl req -in "$_knl_dir/$_knl_d.csr" -pubkey -noout -config /dev/null 2>/dev/null)"  ||  return
     _assertnotexists "$_knl_key.new"  ||  return
+    #an ec-256 key replaced by an ec-256 key is not backed up
+    _assertnotexists "$_knl_dir/backup/key.ec-256.bak"  ||  return
   done
 
   rm -rf "$_knl_home"
@@ -5001,6 +5005,7 @@ _sh_issue_next_key() {
   CERT_PATH="$_ink_dir/d.cer"
   CERT_FULLCHAIN_PATH="$_ink_dir/fullchain.cer"
   CA_CERT_PATH="$_ink_dir/ca.cer"
+  DOMAIN_BACKUP_PATH="$_ink_dir/backup"
   for _ink_n in active next; do
     _createkey ec-256 "$_ink_dir/$_ink_n.saved" >/dev/null 2>&1  ||  { __fail "Cannot create $_ink_n.saved"; return 1; }
   done
@@ -5058,6 +5063,7 @@ _sh_issue_next_key() {
     chmod 600 "$CERT_KEY_PATH"
     cat "$_ink_dir/next.saved" >"$CERT_KEY_PATH.next"
     printf "Le_Keylength='ec-256'\nLe_NextKeylength='ec-256'\n" >"$DOMAIN_CONF"
+    rm -f "$DOMAIN_BACKUP_PATH/key.ec-256.bak"
   }
   #cert response: prints the key of the CSR, the calls to the CA and to the
   #hooks, then the status of issue
@@ -5147,14 +5153,22 @@ $END_CERT"
   _assertText "secp384r1" "$(_ink_curve "$CERT_KEY_PATH.next")"  ||  return
   _assertText "ec-256,ec-384" "$(_ink_lens)"  ||  return
   _assertText "none" "$(_ink_none "$CERT_KEY_PATH.new")"  ||  return
-  #the next renewal uses that ec-384 key
+  #an ec-256 key replaced by an ec-256 key is not backed up
+  _assertText "none" "$(_ink_none "$DOMAIN_BACKUP_PATH/key.ec-256.bak")"  ||  return
+  #the next renewal uses that ec-384 key, the ec-256 key it replaces is backed up
   cat "$CERT_KEY_PATH.next" >"$_ink_dir/next2.saved"
   _assertText "csr:d.key.next,final,cert,success,0" "$(_ink_issue auto)"  ||  return
   _assertText "paired" "$(_ink_paired)"  ||  return
   _assertText "same" "$(_kl_same "$_ink_dir/next2.saved" "$CERT_KEY_PATH")"  ||  return
+  _assertText "same" "$(_kl_same "$_ink_dir/next.saved" "$DOMAIN_BACKUP_PATH/key.ec-256.bak")"  ||  return
   _assertText "changed" "$(_kl_same "$_ink_dir/next2.saved" "$CERT_KEY_PATH.next")"  ||  return
   _assertText "secp384r1" "$(_ink_curve "$CERT_KEY_PATH.next")"  ||  return
   _assertText "ec-384,ec-384" "$(_ink_lens)"  ||  return
+  #an ec-384 key replaced by an ec-384 key is not backed up, the ec-256
+  #backup stays
+  _assertText "csr:d.key.next,final,cert,success,0" "$(_ink_issue auto)"  ||  return
+  _assertText "none" "$(_ink_none "$DOMAIN_BACKUP_PATH/key.ec-384.bak")"  ||  return
+  _assertText "same" "$(_kl_same "$_ink_dir/next.saved" "$DOMAIN_BACKUP_PATH/key.ec-256.bak")"  ||  return
   #a conf of an older version saved no next key length: the pre-generated key
   #has the domain key's length
   _ink_reset
@@ -5162,6 +5176,11 @@ $END_CERT"
   _assertText "csr:d.key.next,final,cert,success,0" "$(_ink_issue auto)"  ||  return
   _assertText "paired" "$(_ink_paired)"  ||  return
   _assertText "ec-256,ec-384" "$(_ink_lens)"  ||  return
+  #the pre-generated key has another name of the same curve: not backed up
+  _ink_reset
+  printf "Le_Keylength='prime256v1'\nLe_NextKeylength='ec-256'\n" >"$DOMAIN_CONF"
+  _assertText "csr:d.key.next,final,cert,success,0" "$(_ink_issue auto)"  ||  return
+  _assertText "none" "$(_ink_none "$DOMAIN_BACKUP_PATH/key.prime256v1.bak")"  ||  return
 
   #the next key cannot be pre-generated: the cert and its key are saved, and
   #the key in use is not left behind as the next key
@@ -5349,6 +5368,7 @@ csr:d.key.next,final,cert,success,0" "$(cat "$_ink_dir/result.txt")"  ||  return
   _assertText "changed" "$(_kl_same "$_ink_dir/active.saved" "$CERT_KEY_PATH")"  ||  return
   _assertText "none" "$(_ink_none "$CERT_KEY_PATH.new")"  ||  return
   _assertText "prime256v1" "$(_ink_curve "$CERT_KEY_PATH.next")"  ||  return
+  _assertText "none" "$(_ink_none "$DOMAIN_BACKUP_PATH/key.ec-256.bak")"  ||  return
 
   #a new issue, not a renewal, uses a pre-generated key of its length
   _ink_renew=""
@@ -5370,6 +5390,178 @@ csr:d.key.next,final,cert,success,0" "$(cat "$_ink_dir/result.txt")"  ||  return
   _assertText "secp384r1" "$(_ink_curve "$CERT_KEY_PATH")"  ||  return
   _assertText "none" "$(_ink_none "$CERT_KEY_PATH.new")"  ||  return
   _assertText "ec-384,ec-256" "$(_ink_lens)"  ||  return
+  #the ec-256 key it replaces is backed up, private
+  _assertText "same" "$(_kl_same "$_ink_dir/active.saved" "$DOMAIN_BACKUP_PATH/key.ec-256.bak")"  ||  return
+  if [ "$(find "$_ink_dir/perm-rw.probe" -perm 600 -print 2>/dev/null)" ]; then
+    _assertText "$DOMAIN_BACKUP_PATH/key.ec-256.bak" "$(find "$DOMAIN_BACKUP_PATH/key.ec-256.bak" -perm 600 -print)"  ||  return
+  fi
+  #a backup is kept, whatever it holds: a retry after a failed key swap or
+  #conf save must not copy the key that is there now
+  _ink_reset
+  printf "%s\n" "saved-copy" >"$_ink_dir/sentinel.saved"
+  cat "$_ink_dir/sentinel.saved" >"$DOMAIN_BACKUP_PATH/key.ec-256.bak"
+  _assertText "csr:d.key.new,final,cert,success,0" "$(_ink_issue auto)"  ||  return
+  _assertText "same" "$(_kl_same "$_ink_dir/sentinel.saved" "$DOMAIN_BACKUP_PATH/key.ec-256.bak")"  ||  return
+  #the old key cannot be backed up: issue fails before the order, and the
+  #domain key and the lengths stay
+  _ink_reset
+  printf "" >"$_ink_dir/notadir"
+  (
+    DOMAIN_BACKUP_PATH="$_ink_dir/notadir"
+    _ink_issue auto >"$_ink_dir/result.txt"
+  )
+  _assertText "csr:d.key.new,error,1" "$(cat "$_ink_dir/result.txt")"  ||  return
+  _assertText "same" "$(_kl_same "$_ink_dir/active.saved" "$CERT_KEY_PATH")"  ||  return
+  _assertText "ec-256,ec-256" "$(_ink_lens)"  ||  return
+  #a step of the backup fails: the renewal fails and keeps the domain key,
+  #a cut copy stays in the temp file, the retry makes the whole backup
+  _ink_bak="$DOMAIN_BACKUP_PATH/key.ec-256.bak"
+  for _ink_fail in touch chmod cat mv mvnoop mvnoopempty; do
+    _ink_reset
+    if [ "$_ink_fail" = mvnoopempty ]; then
+      printf "" >"$_ink_bak"
+    fi
+    (
+      #mvnoop: mv says yes but moves nothing, as a declined prompt does
+      mv() {
+        if [ "$_ink_fail" = mv ] && [ "$2" = "$_ink_bak" ]; then
+          return 1
+        fi
+        if { [ "$_ink_fail" = mvnoop ] || [ "$_ink_fail" = mvnoopempty ]; } && [ "$2" = "$_ink_bak" ]; then
+          return 0
+        fi
+        command mv "$@"
+      }
+      touch() {
+        if [ "$_ink_fail" = touch ] && [ "$1" = "$_ink_bak.new" ]; then
+          return 1
+        fi
+        command touch "$@"
+      }
+      chmod() {
+        if [ "$_ink_fail" = chmod ] && [ "$2" = "$_ink_bak.new" ]; then
+          return 1
+        fi
+        command chmod "$@"
+      }
+      cat() {
+        if [ "$_ink_fail" = cat ] && [ "$1" = "$CERT_KEY_PATH" ]; then
+          printf "%s\n" "-----BEGIN EC PRIVATE KEY-----"
+          return 1
+        fi
+        command cat "$@"
+      }
+      _ink_issue auto >"$_ink_dir/result.txt"
+    )
+    _assertText "csr:d.key.new,error,1 $_ink_fail" "$(cat "$_ink_dir/result.txt") $_ink_fail"  ||  return
+    _assertText "same" "$(_kl_same "$_ink_dir/active.saved" "$CERT_KEY_PATH")"  ||  return
+    _assertText "ec-256,ec-256" "$(_ink_lens)"  ||  return
+    if [ "$_ink_fail" = mvnoopempty ]; then
+      _assertText "empty" "$([ -f "$_ink_bak" ] && [ ! -s "$_ink_bak" ] && echo empty)"  ||  return
+    else
+      _assertText "none" "$(_ink_none "$_ink_bak")"  ||  return
+    fi
+    _assertText "csr:d.key.new,final,cert,success,0" "$(_ink_issue auto)"  ||  return
+    _assertText "same" "$(_kl_same "$_ink_dir/active.saved" "$_ink_bak")"  ||  return
+    _assertText "none" "$(_ink_none "$_ink_bak.new")"  ||  return
+  done
+  #an empty backup file is replaced
+  _ink_reset
+  printf "" >"$_ink_bak"
+  _assertText "csr:d.key.new,final,cert,success,0" "$(_ink_issue auto)"  ||  return
+  _assertText "same" "$(_kl_same "$_ink_dir/active.saved" "$_ink_bak")"  ||  return
+  #the backup is private before the key is written to it, also with umask
+  #022: checked where chmod turns a file made with umask 022 into 600
+  _ink_probe="$(
+    umask 022
+    printf "" >"$_ink_dir/perm022.probe"
+    chmod 600 "$_ink_dir/perm022.probe"
+    find "$_ink_dir/perm022.probe" -perm 600 -print 2>/dev/null
+  )"
+  if [ "$_ink_probe" ]; then
+    _ink_reset
+    printf "" >"$_ink_dir/mode.txt"
+    (
+      umask 022
+      cat() {
+        if [ "$1" = "$CERT_KEY_PATH" ]; then
+          find "$_ink_bak.new" -perm 600 -print >"$_ink_dir/mode.txt"
+        fi
+        command cat "$@"
+      }
+      _ink_issue auto >"$_ink_dir/result.txt"
+    )
+    _assertText "csr:d.key.new,final,cert,success,0" "$(cat "$_ink_dir/result.txt")"  ||  return
+    _assertText "$_ink_bak.new" "$(cat "$_ink_dir/mode.txt")"  ||  return
+  fi
+  #each name of the ec-256 curve is backed up under its own name
+  for _ink_alias in prime256v1 secp256r1 P-256; do
+    _ink_reset
+    printf "Le_Keylength='%s'\n" "$_ink_alias" >"$DOMAIN_CONF"
+    _assertText "csr:d.key.new,final,cert,success,0 $_ink_alias" "$(_ink_issue auto) $_ink_alias"  ||  return
+    _assertText "same" "$(_kl_same "$_ink_dir/active.saved" "$DOMAIN_BACKUP_PATH/key.$_ink_alias.bak")"  ||  return
+  done
+  #the key swap is done but the new length is not saved: the retry keeps the
+  #backup of the ec-256 key, not the ec-384 key that is there now
+  _ink_reset
+  _assertText "csr:d.key.new,final,cert,success,0" "$(_ink_issue auto)"  ||  return
+  printf "Le_Keylength='ec-256'\nLe_NextKeylength='ec-256'\n" >"$DOMAIN_CONF"
+  _assertText "secp384r1" "$(_ink_curve "$CERT_KEY_PATH")"  ||  return
+  _assertText "csr:d.key.new,final,cert,success,0" "$(_ink_issue auto)"  ||  return
+  _assertText "same" "$(_kl_same "$_ink_dir/active.saved" "$_ink_bak")"  ||  return
+  #a new issue, not a renewal, from the ec-256 key to a pre-generated ec-384
+  #key makes no backup
+  _ink_reset
+  _createkey ec-384 "$CERT_KEY_PATH.next" >/dev/null 2>&1
+  printf "Le_Keylength='ec-256'\nLe_NextKeylength='ec-384'\n" >"$DOMAIN_CONF"
+  (
+    _ink_force=1
+    _ink_renew=""
+    _ink_issue auto >"$_ink_dir/result.txt"
+  )
+  _assertText "csr:d.key.next,final,cert,success,0" "$(cat "$_ink_dir/result.txt")"  ||  return
+  _assertText "none" "$(_ink_none "$_ink_bak")"  ||  return
+  #a directory at the backup path: mv moves the copy into it, issue fails
+  #before the order and keeps the domain key
+  _ink_reset
+  (
+    DOMAIN_BACKUP_PATH="$_ink_dir/backup-dir-case"
+    mkdir -p "$DOMAIN_BACKUP_PATH/key.ec-256.bak"
+    _ink_issue auto >"$_ink_dir/result.txt"
+  )
+  _assertText "csr:d.key.new,error,1" "$(cat "$_ink_dir/result.txt")"  ||  return
+  _assertText "same" "$(_kl_same "$_ink_dir/active.saved" "$CERT_KEY_PATH")"  ||  return
+  _assertText "ec-256,ec-256" "$(_ink_lens)"  ||  return
+  #a new order (no saved validation list): a backup that cannot be made
+  #stops issue before newOrder, and the backup is there when newOrder is sent
+  for _ink_order in nobackup backup; do
+    _ink_reset
+    printf "" >"$_ink_dir/notadir"
+    (
+      [ "$_ink_order" = backup ] || DOMAIN_BACKUP_PATH="$_ink_dir/notadir"
+      _send_signed_request() {
+        _ink_seen="$_ink_seen$1,"
+        if [ "$1" = neworder ]; then
+          _ink_seen="$_ink_seen$(_kl_same "$_ink_dir/active.saved" "$_ink_bak"),"
+        fi
+        return 1
+      }
+      _ACME_IS_RENEW=1
+      Le_ForceNewDomainKey=""
+      Le_Vlist=""
+      ACME_NEW_ORDER=neworder
+      _ink_seen=""
+      issue no d.example.com no ec-384 >"$_ink_dir/issue.out" 2>&1
+      _ink_rc="$?"
+      echo "$_ink_seen$_ink_rc"
+    ) >"$_ink_dir/result.txt"
+    _assertText "same" "$(_kl_same "$_ink_dir/active.saved" "$CERT_KEY_PATH")"  ||  return
+    if [ "$_ink_order" = backup ]; then
+      _assertText "csr:d.key.new,neworder,same,error,1" "$(cat "$_ink_dir/result.txt")"  ||  return
+    else
+      _assertText "csr:d.key.new,error,1" "$(cat "$_ink_dir/result.txt")"  ||  return
+    fi
+  done
 }
 
 _sh_to_pkcs_ca_file() {
