@@ -5795,6 +5795,89 @@ _sh_ari_replaces_rejected() {
   _assertText "no" "$(_ari_rejected_verdict "" "$_arr_401")"  ||  return
 }
 
+#issue 7519: the availability check of a DoH server fetched the root URL of
+#its host. For Cloudflare that URL redirects to another host, so a network
+#that blocks only that other host saw a working DoH server as unavailable.
+#The check has to send a real query to the endpoint the lookups use, and to
+#accept only a successful DNS answer.
+_sh_doh_available() {
+  if ! grep '^_ns_is_available_impl()' "$lehome/$PROJECT_ENTRY" >/dev/null; then
+    _info "Skipped, no DoH query availability check in this branch"
+    return 0
+  fi
+  set -- :
+  . "$lehome/$PROJECT_ENTRY" >/dev/null 2>&1
+  #answers only the one body query to $_doh_ep, with the timeout $_doh_t
+  _get() {
+    [ "$1" = "$_doh_ep?name=example.com&type=A" ] || return 9
+    [ -z "$2" ] || return 9
+    [ "$_H1" = "accept: application/dns-json" ] || return 9
+    [ "$3" = "$_doh_t" ] || return 9
+    printf '%s\n' "$_doh_resp"
+    return "$_doh_ret"
+  }
+  _doh_ok='{"Status":0,"TC":false,"RD":true,"RA":true,"AD":true,"CD":false,"Question":[{"name":"example.com","type":1}],"Answer":[{"name":"example.com","type":1,"TTL":111,"data":"104.20.23.154"}]}'
+
+  #each provider is asked on its endpoint, which is the one its lookups use
+  _doh_resp="$_doh_ok"
+  _doh_ret=0
+  for _doh_case in cf=https://cloudflare-dns.com/dns-query google=https://dns.google/resolve ali=https://dns.alidns.com/resolve dp=https://doh.pub/dns-query; do
+    _doh_ep="${_doh_case#*=}"
+    _doh_t=10
+    "_ns_is_available_${_doh_case%%=*}"
+    _assertText "${_doh_case%%=*}:0" "${_doh_case%%=*}:$?"  ||  return
+    _doh_t=""
+    if ! _contains "$("_ns_lookup_${_doh_case%%=*}" example.com A)" "104.20.23.154"; then
+      __fail "The ${_doh_case%%=*} lookup does not ask $_doh_ep"
+      return 1
+    fi
+  done
+  _doh_t=10
+
+  #a provider that does not answer is passed over for the next one
+  _doh_ep="https://dns.google/resolve"
+  DOH_USE=""
+  _ns_select_doh
+  _assertText "$DOH_GOOGLE" "$DOH_USE"  ||  return
+
+  #the forms of a successful status, and a status that only starts with 0
+  _doh_ep="https://cloudflare-dns.com/dns-query"
+  _doh_resp='{"Status": 0,"TC":false}'
+  _ns_is_available_cf
+  _assertText "0" "$?"  ||  return
+  _doh_resp='{"Status":0}'
+  _ns_is_available_cf
+  _assertText "0" "$?"  ||  return
+  _doh_resp='{"Status":01}'
+  _ns_is_available_cf
+  _assertText "1" "$?"  ||  return
+
+  #the answer of Aliyun, whose Question is an object, is accepted
+  _doh_resp='{"Status":0,"TC":false,"RD":true,"RA":true,"AD":false,"CD":false,"Question":{"name":"example.com.","type":1},"Answer":[{"name":"example.com.","TTL":300,"type":1,"data":"104.20.23.154"}]}'
+  _doh_ep="https://dns.alidns.com/resolve"
+  _ns_is_available_ali
+  _assertText "0" "$?"  ||  return
+  _doh_ep="https://cloudflare-dns.com/dns-query"
+
+  #a failed transfer, even one that printed a good answer
+  _doh_resp="$_doh_ok"
+  _doh_ret=6
+  _ns_is_available_cf
+  _assertText "1" "$?"  ||  return
+  _doh_ret=0
+
+  #a DNS error (SERVFAIL), a web page and an empty body are not an answer
+  _doh_resp='{"Status":2,"TC":false,"RD":true,"RA":true,"AD":false,"CD":false,"Question":[{"name":"example.com","type":1}]}'
+  _ns_is_available_cf
+  _assertText "1" "$?"  ||  return
+  _doh_resp='<html><head><title>301 Moved Permanently</title></head></html>'
+  _ns_is_available_cf
+  _assertText "1" "$?"  ||  return
+  _doh_resp=""
+  _ns_is_available_cf
+  _assertText "1" "$?"  ||  return
+}
+
 
 _sh_setopt_escape() {
   #issue 7213: a saved value holding backslash-digit (e.g. \1 in a deploy
