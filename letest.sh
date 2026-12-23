@@ -3840,6 +3840,162 @@ HNEOF
   rm -f "$_pf_responder"
 }
 
+#file: the last HTTP status in it
+_ge_status() {
+  grep "^HTTP" "$1" | _tail_n 1 | cut -d " " -f 2 | tr -d "\r\n"
+}
+
+#tool url onlyheader: prints "exit code|HTTP status" of one _get
+_ge_get() {
+  _ge_tool="$1"
+  _ge_url="$2"
+  _ge_onlyheader="$3"
+  #acme.sh runs its arguments as a command when it is sourced
+  set --
+  #a subshell, so that the sourced acme.sh functions do not replace ours
+  (
+    . "$lehome/$PROJECT_ENTRY" >/dev/null 2>&1
+    ACME_USE_WGET=1
+    if [ "$_ge_tool" = "curl" ]; then
+      ACME_USE_WGET=0
+    fi
+    #a proxy would answer in place of the refused connection
+    export no_proxy=127.0.0.1
+    HTTP_HEADER="$_ge_header"
+    _inithttp
+    if [ "$_ge_tool" = "busybox" ]; then
+      _ACME_WGET="sh $_ge_busybox"
+      _ACME_WGET2=""
+    fi
+    : >"$HTTP_HEADER"
+    _get "$_ge_url" "$_ge_onlyheader" >"$_ge_header.out" 2>/dev/null
+    _ge_rc="$?"
+    if grep "^wget:" "$_ge_header.out" >/dev/null; then
+      _ge_rc="wget message on stdout"
+    fi
+    _ge_code="$(_ge_status "$HTTP_HEADER")"
+    #with onlyheader the headers are printed too
+    if [ "$_ge_onlyheader" ] && [ "$(_ge_status "$_ge_header.out")" != "$_ge_code" ]; then
+      _ge_rc="other headers on stdout"
+    fi
+    printf '%s|%s' "$_ge_rc" "$_ge_code"
+  )
+}
+
+#_get must report a request that failed. Under wget it returned the status of
+#the sed that ran after wget, so it was 0 even with nobody listening. An
+#answer with an error status is not a failure: curl returns 0 for it, wget 8,
+#or 6 for a 401, and busybox wget 1, the same as for a refused connection, so
+#only its message tells the two apart. That one is replaced by a stub, few
+#hosts have it.
+#With onlyheader, wget must print the headers and leave them in $HTTP_HEADER,
+#like curl does. It printed them at DEBUG 2 only, and never wrote the file.
+le_test_get_exit_code() {
+  lehome="$DEFAULT_HOME"
+
+  _ge_header="$(pwd)/get_exit_code.header"
+  _ge_busybox="$(pwd)/get_exit_code.busybox.sh"
+  cat >"$_ge_busybox" <<'GEEOF'
+for _url in "$@"; do
+  :
+done
+case "$_url" in
+*:1/)
+  #a header must not pass for the message of wget
+  echo "  X-Note: wget: server returned error: HTTP/1.1 404 Not Found" >&2
+  echo "wget: can't connect to remote host (127.0.0.1): Connection refused" >&2
+  ;;
+*/gnu401)
+  echo "  HTTP/1.1 401 Unauthorized" >&2
+  exit 6
+  ;;
+*)
+  echo "  HTTP/1.1 404 Not Found" >&2
+  #the echo of some shells stops at the backslash c
+  printf '%s\n' '  X-Path: C:\cache' >&2
+  echo "wget: server returned error: HTTP/1.1 404 Not Found" >&2
+  ;;
+esac
+exit 1
+GEEOF
+
+  _pf_responder="$(pwd)/get_exit_code.responder.sh"
+  cat >"$_pf_responder" <<'GREOF'
+while IFS= read -r _line; do
+  _line="$(printf '%s' "$_line" | tr -d '\r')"
+  if [ -z "$_line" ]; then
+    break
+  fi
+done
+printf 'HTTP/1.1 %s Error\r\nContent-Length: 5\r\nConnection: close\r\n\r\ngone\n' "$1"
+GREOF
+
+  _ge_port=18195
+  for _ge_t in curl wget busybox; do
+    if [ "$_ge_t" != "busybox" ] && ! command -v "$_ge_t" >/dev/null 2>&1; then
+      _info "Skipped $_ge_t: not installed"
+      continue
+    fi
+
+    #nothing listens on port 1
+    for _ge_h in "" onlyheader; do
+      _ge_got="$(_ge_get "$_ge_t" "http://127.0.0.1:1/" "$_ge_h")"
+      _ge_verdict="$_ge_t $_ge_h returned $_ge_got"
+      case "$_ge_got" in
+      "127|") ;;
+      [1-9]"|" | [1-9][0-9]"|")
+        _ge_verdict="failed"
+        ;;
+      esac
+      _assertText "failed" "$_ge_verdict"  ||  return
+    done
+
+    if [ "$_ge_t" = "busybox" ]; then
+      for _ge_h in "" onlyheader; do
+        _assertText "0|404" "$(_ge_get busybox "http://127.0.0.1:$_ge_port/" "$_ge_h")"  ||  return
+        _assertText "0|401" "$(_ge_get busybox "http://127.0.0.1:$_ge_port/gnu401" "$_ge_h")"  ||  return
+      done
+      continue
+    fi
+
+    if ! command -v socat >/dev/null 2>&1; then
+      _info "Skipped the error answers: socat is not installed"
+      continue
+    fi
+    for _ge_h in "" onlyheader; do
+      for _ge_s in 200 404 401; do
+        _pf_serve "$_ge_port" "$_ge_s"
+        _ge_n=0
+        _ge_got=""
+        #retry until the listener answers, see _pf_post
+        while [ "$_ge_n" -lt 30 ] && [ -z "${_ge_got#*|}" ]; do
+          _ge_n=$((_ge_n + 1))
+          _ge_got="$(_ge_get "$_ge_t" "http://127.0.0.1:$_ge_port/" "$_ge_h")"
+          if [ -z "${_ge_got#*|}" ]; then
+            sleep 1
+          fi
+        done
+        kill "$_pf_pid" 2>/dev/null
+        _assertText "0|$_ge_s" "$_ge_got"  ||  return
+        if [ "$_ge_s" = "200" ]; then
+          #onlyheader must not print the body
+          _ge_want="body"
+          if [ "$_ge_h" ]; then
+            _ge_want="no body"
+          fi
+          _ge_verdict="no body"
+          if grep "^gone" "$_ge_header.out" >/dev/null; then
+            _ge_verdict="body"
+          fi
+          _assertText "$_ge_want" "$_ge_verdict"  ||  return
+        fi
+        _ge_port=$((_ge_port + 1))
+      done
+    done
+  done
+  rm -f "$_pf_responder" "$_ge_busybox" "$_ge_header" "$_ge_header.out"
+}
+
 #Fetch a url into a file, retrying until it answers. The standalone server
 #is started in the background, and how long it needs before it accepts a
 #connection is a property of the host, not of what this test asserts: on
