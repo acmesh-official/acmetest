@@ -5903,6 +5903,9 @@ _sh_fortigate_cert_name() {
   FGT_PORT=""
   FGT_LAST_CERT=""
   _fcn_put_fails=""
+  #NetBSD sh bypasses a function named like a command that it ran before the
+  #last cd. Running the command once more avoids that.
+  date >/dev/null
   date() { echo "$_fcn_now"; }
   idn() { echo xn--bcher-kva.example; }
   #the firewall: the names of its certificates in the file certs, the name of
