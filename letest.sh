@@ -5882,6 +5882,123 @@ _sh_fortigate_empty_ca() {
   done
 }
 
+#FortiOS cuts a certificate name to 35 characters (issue 7533): the name that is
+#imported, activated, saved and deleted by the next deployment must be the same.
+_sh_fortigate_cert_name() {
+  if ! grep '35 characters' "$lehome/deploy/fortigate.sh" >/dev/null; then
+    _info "Skipped, this fortigate.sh does not limit the certificate name"
+    return 0
+  fi
+  _fcn_dir="$(_kl_tmphome)"
+  [ "$_fcn_dir" ] || { __fail "Cannot create a temp dir for fortigate."; return 1; }
+  printf "%s\n" key >"$_fcn_dir/key"
+  printf "%s\n" cert >"$_fcn_dir/full"
+  printf "%s\n" ca >"$_fcn_dir/ca"
+
+  set -- :
+  . "$lehome/$PROJECT_ENTRY" >/dev/null 2>&1
+  . "$lehome/deploy/fortigate.sh"  ||  { __fail "Cannot load deploy/fortigate.sh"; return 1; }
+  FGT_HOST=fw.example.com
+  FGT_TOKEN=test
+  FGT_PORT=""
+  FGT_LAST_CERT=""
+  _fcn_put_fails=""
+  date() { echo "$_fcn_now"; }
+  idn() { echo xn--bcher-kva.example; }
+  #the firewall: the names of its certificates in the file certs, the name of
+  #the active one in the file active
+  _post() {
+    _fcn_n="$(echo "$1" | sed -n -e 's/.*"certname": "\([^"]*\)".*/\1/p' -e 's/.*"admin-server-cert": "\([^"]*\)".*/\1/p')"
+    [ "$4" = "DELETE" ] && _fcn_n="${2##*/}"
+    _fcn_has=""
+    grep "^$_fcn_n\$" "$_fcn_dir/certs" >/dev/null && _fcn_has=1
+    _fcn_status=error
+    case "$4 $2" in
+    "POST "*/local/import)
+      _fcn_n="$(echo "$_fcn_n" | cut -c 1-35)"
+      if ! grep "^$_fcn_n\$" "$_fcn_dir/certs" >/dev/null; then
+        echo "$_fcn_n" >>"$_fcn_dir/certs"
+        _fcn_status=success
+      fi
+      ;;
+    "POST "*/ca/import)
+      _fcn_status=success
+      ;;
+    "PUT "*)
+      if [ "$_fcn_has" ] && [ -z "$_fcn_put_fails" ]; then
+        echo "$_fcn_n" >"$_fcn_dir/active"
+        _fcn_status=success
+      fi
+      ;;
+    "DELETE "*)
+      if [ "$_fcn_has" ]; then
+        _fcn_left="$(grep -v "^$_fcn_n\$" "$_fcn_dir/certs")"
+        echo "$_fcn_left" >"$_fcn_dir/certs"
+        _fcn_status=success
+      fi
+      ;;
+    esac
+    echo "{\"status\":\"$_fcn_status\"}"
+  }
+  #domain, time. Each deployment has its own subshell, like a run of its own.
+  _fcn_run() {
+    _fcn_now="$2"
+    ( fortigate_deploy "$1" "$_fcn_dir/key" "$_fcn_dir/full" "$_fcn_dir/ca" "$_fcn_dir/full" ) >"$_fcn_dir/out" 2>&1
+  }
+  #all the certs on the firewall, the active one, the saved one
+  _fcn_state() {
+    _assertText "$1" "$(cat "$_fcn_dir/certs")"  ||  return
+    _assertText "$2" "$(cat "$_fcn_dir/active")"  ||  return
+    _assertText "$3" "$(_getdeployconf FGT_LAST_CERT; echo "$FGT_LAST_CERT")"  ||  return
+  }
+  #domain, time, expected name: it is the only one left, active and saved
+  _fcn_deploy() {
+    _fcn_run "$1" "$2"  ||  { cat "$_fcn_dir/out"; __fail "fortigate_deploy failed for $1 at $2"; return 1; }
+    _fcn_state "$3" "$3" "$3"
+  }
+
+  #two deployments on the same day, the second one deletes the first cert
+  _fcn_i=0
+  for _fcn_case in "example.com example.com" "fw-int.ham.example.com fw-int.ham.exam" "*.example.com WILDCARD_.examp" \
+    "a-very-long-host-name.department.example.com a-very-long-hos" "$(printf 'b\303\274cher.example') xn--bcher-kva.e"; do
+    _fcn_i="$(_math $_fcn_i + 1)"
+    DOMAIN_CONF="$_fcn_dir/$_fcn_i.conf"
+    : >"$_fcn_dir/certs"
+    _fcn_deploy "${_fcn_case% *}" 2026-12-22_16-12-38 "${_fcn_case#* }_2026-12-22_16-12-38"  ||  return
+    _fcn_deploy "${_fcn_case% *}" 2026-12-22_16-12-39 "${_fcn_case#* }_2026-12-22_16-12-39"  ||  return
+  done
+
+  #the name saved by an older version is longer than the one on the firewall
+  DOMAIN_CONF="$_fcn_dir/old.conf"
+  echo "fw-int.ham.example.com_2026-10-23_0" >"$_fcn_dir/certs"
+  _savedeployconf FGT_LAST_CERT "fw-int.ham.example.com_2026-10-23_04-05-06" 1
+  _fcn_deploy fw-int.ham.example.com 2026-12-22_16-12-38 fw-int.ham.exam_2026-12-22_16-12-38  ||  return
+
+  #the activation fails: the previous cert stays on the firewall, active and saved
+  _fcn_old=fw-int.ham.exam_2026-12-22_16-12-38
+  _fcn_put_fails=1
+  if _fcn_run fw-int.ham.example.com 2026-12-22_16-12-39; then
+    __fail "fortigate_deploy succeeded although the activation failed."
+    return 1
+  fi
+  _fcn_put_fails=""
+  _fcn_state "$_fcn_old
+fw-int.ham.exam_2026-12-22_16-12-39" "$_fcn_old" "$_fcn_old"  ||  return
+
+  #the previous cert is not on the firewall any more: its deletion fails once,
+  #and the next deployment deletes the cert of this one and succeeds
+  DOMAIN_CONF="$_fcn_dir/gone.conf"
+  _fcn_new=example.com_2026-12-22_16-12-38
+  : >"$_fcn_dir/certs"
+  _savedeployconf FGT_LAST_CERT "example.com_2026-10-23_04-05-06" 1
+  if _fcn_run example.com 2026-12-22_16-12-38; then
+    __fail "fortigate_deploy succeeded although the deletion failed."
+    return 1
+  fi
+  _fcn_state "$_fcn_new" "$_fcn_new" "$_fcn_new"  ||  return
+  _fcn_deploy example.com 2026-12-23_16-12-38 example.com_2026-12-23_16-12-38  ||  return
+}
+
 
 le_test_filter_cron_bin() {
   lehome="$DEFAULT_HOME"
