@@ -3607,6 +3607,41 @@ le_test_deactivate_authz() {
   _assertText "1|1|0" "$(_dza_run unsafeurl)"  ||  return
 }
 
+#vlist entries, "domain keyauthorization uri" each: prints the urls that
+#_on_issue_err posts to
+_oie_run() {
+  (
+    _oie_vlist=""
+    for _oie_e in "$@"; do
+      _oie_vlist="$_oie_vlist$(echo "$_oie_e" | tr ' ' '#')#http-01#no#https://ca.invalid/authz/1,"
+    done
+    set -- :
+    . "$lehome/$PROJECT_ENTRY" >/dev/null 2>&1
+    sep='#'
+    dvsep=','
+    _send_signed_request() {
+      echo "post:$1"
+    }
+    _on_issue_err "" "$_oie_vlist" 2>/dev/null | grep "^post:" | tr '\n' ' '
+  )
+}
+
+#A failed issue flushes the pending authorizations, and must leave a verified
+#domain alone: its challenge url is empty, and each empty url was retried 20
+#times, for 6 minutes (#7538), or it is left over from the domain before it.
+_sh_on_issue_err_verified() {
+  if ! grep 'no pending authz to flush' "$lehome/$PROJECT_ENTRY" >/dev/null; then
+    _info "Skipped, this acme.sh does not skip the verified domains"
+    return 0
+  fi
+  _oie_new="new.example.com token.thumb https://ca.invalid/chall/1"
+  _oie_new2="new2.example.com token2.thumb https://ca.invalid/chall/2"
+
+  _assertText "post:https://ca.invalid/chall/1 post:https://ca.invalid/chall/2 " "$(_oie_run "a.example.com verified_ok " "$_oie_new" "$_oie_new2")"  ||  return
+  _assertText "post:https://ca.invalid/chall/1 " "$(_oie_run "$_oie_new" "a.example.com verified_ok https://ca.invalid/chall/1")"  ||  return
+  _assertText "" "$(_oie_run "a.example.com verified_ok ")"  ||  return
+}
+
 #Which finalize answers mean "wait", not "give up". Every authorization is
 #valid by the time acme.sh finalizes, so an order that is not ready is the
 #CA's state lagging behind its own authorizations. ZeroSSL answered
