@@ -3287,6 +3287,29 @@ _sh_httpdate2time() {
   done
 }
 
+#_ssldate2time reads the notAfter date that openssl prints. BusyBox and OmniOS
+#have no date(1) call for the plain text; before the fix the renewal time was
+#not capped by the cert expiry there and a negative --days failed (issue 7547).
+#The reference values come from GNU date -u -d ... +%s.
+_sh_ssldate2time() {
+  if ! sed -n '/^_ssldate2time()/,/^}/p' "$lehome/$PROJECT_ENTRY" | grep '_httpdate2time' >/dev/null; then
+    _info "Skipped, _ssldate2time has no fix for issue 7547 in this branch"
+    return 0
+  fi
+  #openssl pads a one-digit day with a space; issue() checks the status too
+  _assertText "1798792142
+status=0" "$($lehome/$PROJECT_ENTRY _ssldate2time "Jan  1 08:29:02 2027 GMT"; echo "status=$?")"  ||  return
+  _assertText "2019686399" "$($lehome/$PROJECT_ENTRY _ssldate2time "Dec 31 23:59:59 2033 GMT")"  ||  return
+  _assertText "1835481599" "$($lehome/$PROJECT_ENTRY _ssldate2time "Feb 29 23:59:59 2028 GMT")"  ||  return
+
+  #anything else fails and prints nothing
+  _sdt_verdict=parsed
+  if ! _sdt_out="$($lehome/$PROJECT_ENTRY _ssldate2time "garbage" 2>/dev/null)"; then
+    _sdt_verdict=rejected
+  fi
+  _assertText "rejected []" "$_sdt_verdict [$_sdt_out]"  ||  return
+}
+
 #_send_signed_request retries a gateway error instead of handing the caller
 #a body it cannot parse. ZeroSSL served 502 and 504 from acme.zerossl.com
 #for days in 2026-08, on newNonce, on the authz poll and on finalize, and
