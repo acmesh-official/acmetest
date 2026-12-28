@@ -1021,13 +1021,59 @@ le_test_install_online_no_env() {
   _assertcmd "$lehome/$PROJECT_ENTRY --uninstall > /dev/null" || return
 }
 
+#the same for "sh ./acme.sh --install" in a git clone: it installed, but the
+#cron job runs the installed copy directly, and that could not start.
+le_test_install_no_env() {
+  if ! grep '_setShebang "$LE_WORKING_DIR/$PROJECT_ENTRY" "#!/bin/sh"' "acme.sh/$PROJECT_ENTRY" >/dev/null 2>&1; then
+    _info "Skipped, the installed copy needs /usr/bin/env in this branch"
+    return 0
+  fi
+  if [ ! -f /.dockerenv ]; then
+    _info "Skipped, needs a docker container"
+    return 0
+  fi
+
+  _nc_home="${TMPHOME_ROOT:-$(pwd)}/install_no_env"
+  #no bash shebang, line 1 stays as the copy step leaves it
+  NO_DETECT_SH=1
+  export NO_DETECT_SH
+
+  #with env, line 1 is not touched
+  _assertcmd "(cd acme.sh && sh ./$PROJECT_ENTRY --install --nocron --noprofile --home '$_nc_home' > /dev/null)" || return
+  _assertequals "#!/usr/bin/env sh" "$(sed -n 1p "$_nc_home/$PROJECT_ENTRY")" || return
+
+  if ! mv /usr/bin/env /usr/bin/env.off; then
+    __fail "cannot move /usr/bin/env away"
+    return 1
+  fi
+  _nc_install="$(cd acme.sh && sh "./$PROJECT_ENTRY" --install --nocron --noprofile --home "$_nc_home" 2>&1)"
+  _nc_install_rc="$?"
+  _nc_line1="$(sed -n 1p "$_nc_home/$PROJECT_ENTRY")"
+  "$_nc_home/$PROJECT_ENTRY" --version > /dev/null 2>&1
+  _nc_version_rc="$?"
+  #a folder in the way: line 1 cannot be changed, so the install must fail
+  mkdir -p "$_nc_home/$PROJECT_ENTRY.tmp/$PROJECT_ENTRY"
+  (cd acme.sh && sh "./$PROJECT_ENTRY" --install --nocron --noprofile --home "$_nc_home" > /dev/null 2>&1)
+  _nc_blocked_rc="$?"
+  mv /usr/bin/env.off /usr/bin/env
+
+  if [ "$_nc_install_rc" != "0" ]; then
+    __fail "--install: exit code $_nc_install_rc, $_nc_install"
+    return 1
+  fi
+  _assertequals "#!/bin/sh" "$_nc_line1" || return
+  _assertequals "0" "$_nc_version_rc" || return
+  _assertequals "1" "$_nc_blocked_rc" || return
+}
+
 #_setShebang must keep the file when the copy cannot be written (disk full):
 #only the shebang was left, a script that does nothing and exits with 0
 le_test_set_shebang() {
   _ss_file="${TMPHOME_ROOT:-$(pwd)}/set_shebang.sh"
   printf "%s\n" "#!/usr/bin/env sh" "exit 3" > "$_ss_file"
+  _ss_want="$(printf "%s\n" "#!/bin/sh" "exit 3")"
   _assertcmd "sh acme.sh/$PROJECT_ENTRY _setShebang '$_ss_file' '#!/bin/sh'" || return
-  _assertequals "#!/bin/sh exit 3" "$(cat "$_ss_file" | tr '\n' ' ' | sed 's/ $//')" || return
+  _assertequals "$_ss_want" "$(cat "$_ss_file")" || return
 
   if ! grep 'tmp" || return 1' "acme.sh/$PROJECT_ENTRY" >/dev/null 2>&1; then
     _info "Skipped the failed copy, not checked in this branch"
@@ -1039,7 +1085,7 @@ le_test_set_shebang() {
     __fail "_setShebang should fail when the copy fails"
     return 1
   fi
-  _assertequals "#!/bin/sh exit 3" "$(cat "$_ss_file" | tr '\n' ' ' | sed 's/ $//')" || return
+  _assertequals "$_ss_want" "$(cat "$_ss_file")" || return
 }
 
 
