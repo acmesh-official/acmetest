@@ -5132,34 +5132,29 @@ _sh_chain_wildcard_path() {
   "$lehome/$PROJECT_ENTRY" _match_issuer "$_cwp_chain" "test-other" >/dev/null
   _assertText "1" "$?"  ||  return
 
-  #the key of a wildcard domain signs a revocation: one key file, no others
+  #the key of a wildcard domain signs a revocation: one key file, no others.
+  #acme.sh runs as a program of its own and openssl is a script, because ksh93
+  #(Solaris, illumos) does not take a function that a subshell replaces
   _cwp_key="$_cwp_dir/*.example.com_ecc/*.example.com.key"
-  #hash [fail]: prints the arguments of the sign command, then "signed" or
-  #the error message
+  _cwp_ossl="sh ./openssl.sh"
+  printf "%s\n" 'if [ "$1" = "dgst" ]; then' \
+    '  echo "$*" >dgst.args' \
+    '  [ -z "$_CWP_FAIL" ] || exit 1' \
+    'fi' \
+    'exec openssl "$@"' >"$_cwp_dir/openssl.sh"  ||  return
+  #[fail]: prints the arguments of the sign command, then "signed" or the
+  #error message. _calcjwk sets __ECC_KEY_LEN in a real run
   _cwp_sign() {
+    printf "" >"$_cwp_dir/dgst.args"
+    _cwp_rc=0
     (
-      _cwp_hash="$1"
-      _cwp_fail="$2"
-      set -- :
-      . "$lehome/$PROJECT_ENTRY" >/dev/null 2>&1
-      ACME_OPENSSL_BIN=_cwp_openssl
-      _cwp_openssl() {
-        if [ "$1" = "dgst" ]; then
-          echo "$*" >"$_cwp_dir/dgst.args"
-          [ -z "$_cwp_fail" ] || return 1
-        fi
-        openssl "$@"
-      }
-      _err() { echo "$*" >>"$_cwp_dir/sign.err"; }
-      : >"$_cwp_dir/sign.err"
-      #as _send_signed_request does: _calcjwk sets the hash of an EC key
-      _calcjwk "$_cwp_key" >/dev/null 2>&1
-      _cwp_rc=0
-      _cwp_sig="$(echo data | _sign "$_cwp_key" "$_cwp_hash" 2>/dev/null)" || _cwp_rc="$?"
-      cat "$_cwp_dir/dgst.args"
-      [ -z "$_cwp_sig" ] || echo "signed $_cwp_rc"
-      [ -z "$_cwp_fail" ] || echo "failed $_cwp_rc: $(_head_n 1 <"$_cwp_dir/sign.err")"
-    )
+      cd "$_cwp_dir"  ||  exit
+      echo data | _CWP_FAIL="$1" __ECC_KEY_LEN=384 ACME_OPENSSL_BIN="$_cwp_ossl" LOG_FILE="" SYS_LOG="" NO_TIMESTAMP=1 ACME_FORCE_COLOR="" ACME_NO_COLOR=1 \
+        "$lehome/$PROJECT_ENTRY" _sign "$_cwp_key" sha256 >sign.out 2>sign.err
+    )  ||  _cwp_rc="$?"
+    cat "$_cwp_dir/dgst.args"
+    [ -z "$(cat "$_cwp_dir/sign.out")" ] || echo "signed $_cwp_rc"
+    [ -z "$1" ] || echo "failed $_cwp_rc: $(sed -n '/^Sign failed/p' "$_cwp_dir/sign.err")"
   }
   for _cwp_n in RSA EC; do
     if [ "$_cwp_n" = "RSA" ]; then
@@ -5171,11 +5166,11 @@ _sh_chain_wildcard_path() {
     fi
     cat "$_cwp_key" >"$_cwp_dir/www.example.com_ecc/www.example.com.key"  ||  return
     _assertText "$_cwp_args
-signed 0" "$(_cwp_sign sha256)"  ||  return
+signed 0" "$(_cwp_sign)"  ||  return
   done
   #an EC key that cannot sign: the error names the command and the key
   _assertText "$_cwp_args
-failed 1: Sign failed: _cwp_openssl dgst -sign $_cwp_key" "$(_cwp_sign sha256 fail)"  ||  return
+failed 1: Sign failed: $_cwp_ossl dgst -sign $_cwp_key" "$(_cwp_sign fail)"  ||  return
 
   #nor is it split at a space, e.g. of --cert-home
   mkdir "$_cwp_dir/cert home" "$_cwp_dir/conf"  ||  return
