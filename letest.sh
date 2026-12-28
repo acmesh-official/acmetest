@@ -3433,6 +3433,8 @@ _sh_ssldate2time() {
 status=0" "$($lehome/$PROJECT_ENTRY _ssldate2time "Jan  1 08:29:02 2027 GMT"; echo "status=$?")"  ||  return
   _assertText "2019686399" "$($lehome/$PROJECT_ENTRY _ssldate2time "Dec 31 23:59:59 2033 GMT")"  ||  return
   _assertText "1835481599" "$($lehome/$PROJECT_ENTRY _ssldate2time "Feb 29 23:59:59 2028 GMT")"  ||  return
+  #a native Windows OpenSSL under Cygwin ends the line with a CR
+  _assertText "1798792142" "$($lehome/$PROJECT_ENTRY _ssldate2time "$(printf 'Jan  1 08:29:02 2027 GMT\r')")"  ||  return
 
   #anything else fails and prints nothing
   _sdt_verdict=parsed
