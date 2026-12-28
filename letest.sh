@@ -5102,6 +5102,94 @@ $_scc_ca" "$(cat "$_scc_dir/fullchain.cer")"  ||  return
   _assertText "old" "$(cat "$_scc_dir/ca3.cer")"  ||  return
 }
 
+#The folder of a wildcard domain is named "*.example.com_ecc": the path must not
+#be expanded to the folders of the other example.com domains (issue 7551).
+#The skip guard looks for a line of the fix that _sh_issue_cert_download tests,
+#and the guard there for one that is tested here: a lost quote is not a skip.
+_sh_chain_wildcard_path() {
+  if ! grep 'cat "[$]_relcert"' "$lehome/$PROJECT_ENTRY" >/dev/null 2>&1; then
+    _info "Skipped, this branch does not quote the path of a wildcard domain"
+    return 0
+  fi
+  _cwp_dir="$(_kl_tmphome)"
+  [ "$_cwp_dir" ] || { __fail "Cannot create a temp dir for the chain of a wildcard domain."; return 1; }
+  #same minimal config as le_test_pkcs_export_status: NetBSD openssl has no default one
+  printf "[ req_distinguished_name ]\n[ req ]\ndistinguished_name = req_distinguished_name\n" >"$_cwp_dir/req.conf"
+  openssl genrsa 2048 >"$_cwp_dir/test.key" 2>/dev/null
+  for _cwp_n in leaf root other; do
+    openssl req -new -x509 -sha256 -days 1 -key "$_cwp_dir/test.key" -subj "/CN=test-$_cwp_n" -config "$_cwp_dir/req.conf" -out "$_cwp_dir/$_cwp_n.cer" >/dev/null 2>&1  ||  { __fail "Cannot create $_cwp_n.cer"; return 1; }
+  done
+  mkdir "$_cwp_dir/*.example.com_ecc" "$_cwp_dir/www.example.com_ecc"  ||  return
+  _cwp_chain="$_cwp_dir/*.example.com_ecc/fullchain.cer"
+  cat "$_cwp_dir/leaf.cer" "$_cwp_dir/root.cer" >"$_cwp_chain"
+  cat "$_cwp_dir/other.cer" >"$_cwp_dir/www.example.com_ecc/fullchain.cer"  ||  return
+
+  #openssl prints "CN=x" or "CN = x"
+  _assertText "$(printf "%s\n" test-leaf test-root)" "$("$lehome/$PROJECT_ENTRY" _get_chain_issuers "$_cwp_chain" | tr -d ' ')"  ||  return
+  _assertText "$(printf "%s\n" test-leaf test-root)" "$("$lehome/$PROJECT_ENTRY" _get_chain_subjects "$_cwp_chain" | tr -d ' ')"  ||  return
+  "$lehome/$PROJECT_ENTRY" _match_issuer "$_cwp_chain" "Test-Root" >/dev/null
+  _assertText "0" "$?"  ||  return
+  "$lehome/$PROJECT_ENTRY" _match_issuer "$_cwp_chain" "test-other" >/dev/null
+  _assertText "1" "$?"  ||  return
+
+  #the key of a wildcard domain signs a revocation: one key file, no others
+  _cwp_key="$_cwp_dir/*.example.com_ecc/*.example.com.key"
+  #hash [fail]: prints the arguments of the sign command, then "signed" or
+  #the error message
+  _cwp_sign() {
+    (
+      _cwp_hash="$1"
+      _cwp_fail="$2"
+      set -- :
+      . "$lehome/$PROJECT_ENTRY" >/dev/null 2>&1
+      ACME_OPENSSL_BIN=_cwp_openssl
+      _cwp_openssl() {
+        if [ "$1" = "dgst" ]; then
+          echo "$*" >"$_cwp_dir/dgst.args"
+          [ -z "$_cwp_fail" ] || return 1
+        fi
+        openssl "$@"
+      }
+      _err() { echo "$*" >>"$_cwp_dir/sign.err"; }
+      : >"$_cwp_dir/sign.err"
+      #as _send_signed_request does: _calcjwk sets the hash of an EC key
+      _calcjwk "$_cwp_key" >/dev/null 2>&1
+      _cwp_rc=0
+      _cwp_sig="$(echo data | _sign "$_cwp_key" "$_cwp_hash" 2>/dev/null)" || _cwp_rc="$?"
+      cat "$_cwp_dir/dgst.args"
+      [ -z "$_cwp_sig" ] || echo "signed $_cwp_rc"
+      [ -z "$_cwp_fail" ] || echo "failed $_cwp_rc: $(_head_n 1 <"$_cwp_dir/sign.err")"
+    )
+  }
+  for _cwp_n in RSA EC; do
+    if [ "$_cwp_n" = "RSA" ]; then
+      cat "$_cwp_dir/test.key" >"$_cwp_key"  ||  return
+      _cwp_args="dgst -sign $_cwp_key -sha256"
+    else
+      openssl ecparam -name secp384r1 -genkey -noout >"$_cwp_key" 2>/dev/null  ||  return
+      _cwp_args="dgst -sign $_cwp_key -sha384"
+    fi
+    cat "$_cwp_key" >"$_cwp_dir/www.example.com_ecc/www.example.com.key"  ||  return
+    _assertText "$_cwp_args
+signed 0" "$(_cwp_sign sha256)"  ||  return
+  done
+  #an EC key that cannot sign: the error names the command and the key
+  _assertText "$_cwp_args
+failed 1: Sign failed: _cwp_openssl dgst -sign $_cwp_key" "$(_cwp_sign sha256 fail)"  ||  return
+
+  #nor is it split at a space, e.g. of --cert-home
+  mkdir "$_cwp_dir/cert home" "$_cwp_dir/conf"  ||  return
+  cat "$_cwp_chain" >"$_cwp_dir/cert home/fullchain.cer"
+  "$lehome/$PROJECT_ENTRY" _match_issuer "$_cwp_dir/cert home/fullchain.cer" "test-root" >/dev/null
+  _assertText "0" "$?"  ||  return
+  #the messages name the whole path
+  _cwp_home="$_cwp_dir/cert home/test.example.com_ecc"
+  ACME_FORCE_COLOR="" ACME_NO_COLOR=1 "$lehome/$PROJECT_ENTRY" --create-domain-key -d test.example.com -k ec-384 --config-home "$_cwp_dir/conf" --cert-home "$_cwp_dir/cert home" >"$_cwp_dir/key.out" 2>&1
+  _assertText "$_cwp_home/test.example.com.key" "$(sed -n 's/.*The domain key is here: //p' "$_cwp_dir/key.out")"  ||  return
+  ACME_FORCE_COLOR="" ACME_NO_COLOR=1 "$lehome/$PROJECT_ENTRY" --remove -d test.example.com --ecc --config-home "$_cwp_dir/conf" --cert-home "$_cwp_dir/cert home" >"$_cwp_dir/remove.out" 2>&1
+  _assertText "$_cwp_home" "$(sed -n 's/.*cert files are in //p' "$_cwp_dir/remove.out")"  ||  return
+}
+
 #issue() keeps the earlier cert files when the cert downloaded from the CA is
 #incomplete, fails when the cert files cannot be saved, takes a leaf-only
 #cert, and skips an incomplete alternate chain. The CA is stubbed: the order
@@ -5321,6 +5409,23 @@ Link: <alt2>;rel="alternate"' "Test Root" "$_icd_dir/ca.cer")"  ||  return
   _assertText "final,cert,match,alt5,success,0" "$(_icd_issue "$_icd_leaf
 $_icd_ca" 'Link: <alt5>;rel="alternate"' "Test Root" "$_icd_dir/ca.cer")"  ||  return
   _assertText "$_icd_ca" "$(cat "$_icd_dir/ca.cer")"  ||  return
+
+  #the folder of a wildcard domain: .alt files left in the folder of another
+  #domain are not taken into the alternate chain
+  if grep 'certfile "[$]_cfile"' "$lehome/$PROJECT_ENTRY" >/dev/null 2>&1; then
+    mkdir "$_icd_dir/*.w" "$_icd_dir/www.w"  ||  return
+    for _icd_f in www.w.cer fullchain.cer ca.cer; do
+      printf "%s\n" stale >"$_icd_dir/www.w/$_icd_f.alt"  ||  return
+    done
+    _assertText "final,cert,match,alt2,match,success,0" "$(CERT_FULLCHAIN_PATH="$_icd_dir/*.w/fullchain.cer"; _icd_issue "$_icd_leaf
+$_icd_ca" 'Link: <alt2>;rel="alternate"' "Test Root" "$_icd_dir/*.w/ca.cer" "$_icd_dir/*.w/*.w.cer")"  ||  return
+    _assertText "$_icd_leaf" "$(cat "$_icd_dir/*.w/*.w.cer")"  ||  return
+    _assertText "$_icd_ca2" "$(cat "$_icd_dir/*.w/ca.cer")"  ||  return
+    _assertText "$_icd_leaf
+$_icd_ca2" "$(cat "$_icd_dir/*.w/fullchain.cer")"  ||  return
+  else
+    _info "Skipped, this branch does not quote the path of a wildcard domain"
+  fi
 }
 
 #--always-force-new-domain-key: the pre-generated key signs the CSR, but it
