@@ -957,6 +957,92 @@ le_test_install_config_home() {
 }
 
 
+#--install-online and --upgrade where /usr/bin/env is missing, as on a router
+#with a read-only /usr: line 1 of acme.sh could not run, "./acme.sh: not found".
+#env is moved away for the run, so only in a container.
+#https://github.com/acmesh-official/acme.sh/issues/7546
+le_test_install_online_no_env() {
+  lehome="$DEFAULT_HOME"
+
+  if ! grep "! -x /usr/bin/env" "acme.sh/$PROJECT_ENTRY" >/dev/null 2>&1; then
+    _info "Skipped, this branch needs /usr/bin/env"
+    return 0
+  fi
+  #curl only: wget cannot read file://
+  if [ ! -f /.dockerenv ] || ! command -v curl >/dev/null || [ "${ACME_USE_WGET:-0}" != "0" ]; then
+    _info "Skipped, needs a docker container with curl"
+    return 0
+  fi
+
+  #remove the copy pre-installed by _run
+  if [ -f "$lehome/$PROJECT_ENTRY" ]; then
+    $lehome/$PROJECT_ENTRY --uninstall > /dev/null
+  fi
+
+  #the archive of the branch "noenv" comes from a local folder, not from GitHub
+  _ne_dir="${TMPHOME_ROOT:-$(pwd)}/no_env"
+  mkdir -p "$_ne_dir/archive" "$_ne_dir/acme.sh-noenv" "$_ne_dir/run"
+  sed "s|^PROJECT=.*|PROJECT=\"file://$_ne_dir\"|" "acme.sh/$PROJECT_ENTRY" > "$_ne_dir/acme.sh-noenv/$PROJECT_ENTRY"
+  (cd "$_ne_dir" && tar czf archive/noenv.tar.gz acme.sh-noenv)
+  BRANCH=noenv
+  #no bash shebang, line 1 stays as --install-online leaves it
+  NO_DETECT_SH=1
+  export BRANCH NO_DETECT_SH
+
+  #with env, line 1 is not touched
+  _assertcmd "(cd '$_ne_dir/run' && sh '$_ne_dir/acme.sh-noenv/$PROJECT_ENTRY' --install-online > /dev/null)" || return
+  _assertequals "#!/usr/bin/env sh" "$(sed -n 1p "$lehome/$PROJECT_ENTRY")" || return
+  _assertcmd "$lehome/$PROJECT_ENTRY --uninstall > /dev/null" || return
+
+  if ! mv /usr/bin/env /usr/bin/env.off; then
+    __fail "cannot move /usr/bin/env away"
+    return 1
+  fi
+  _ne_install="$(cd "$_ne_dir/run" && sh "$_ne_dir/acme.sh-noenv/$PROJECT_ENTRY" --install-online 2>&1)"
+  _ne_install_rc="$?"
+  _ne_line1="$(sed -n 1p "$lehome/$PROJECT_ENTRY")"
+  #the installed copy is called directly, like the cron job does
+  _ne_upgrade="$("$lehome/$PROJECT_ENTRY" --upgrade --force 2>&1)"
+  _ne_upgrade_rc="$?"
+  "$lehome/$PROJECT_ENTRY" --version > /dev/null 2>&1
+  _ne_version_rc="$?"
+  mv /usr/bin/env.off /usr/bin/env
+
+  if [ "$_ne_install_rc" != "0" ]; then
+    __fail "--install-online: exit code $_ne_install_rc, $_ne_install"
+    return 1
+  fi
+  _assertequals "#!/bin/sh" "$_ne_line1" || return
+  if [ "$_ne_upgrade_rc" != "0" ]; then
+    __fail "--upgrade: exit code $_ne_upgrade_rc, $_ne_upgrade"
+    return 1
+  fi
+  _assertequals "0" "$_ne_version_rc" || return
+  _assertcmd "$lehome/$PROJECT_ENTRY --uninstall > /dev/null" || return
+}
+
+#_setShebang must keep the file when the copy cannot be written (disk full):
+#only the shebang was left, a script that does nothing and exits with 0
+le_test_set_shebang() {
+  _ss_file="${TMPHOME_ROOT:-$(pwd)}/set_shebang.sh"
+  printf "%s\n" "#!/usr/bin/env sh" "exit 3" > "$_ss_file"
+  _assertcmd "sh acme.sh/$PROJECT_ENTRY _setShebang '$_ss_file' '#!/bin/sh'" || return
+  _assertequals "#!/bin/sh exit 3" "$(cat "$_ss_file" | tr '\n' ' ' | sed 's/ $//')" || return
+
+  if ! grep 'tmp" || return 1' "acme.sh/$PROJECT_ENTRY" >/dev/null 2>&1; then
+    _info "Skipped the failed copy, not checked in this branch"
+    return 0
+  fi
+  #a folder in the way with a folder of the same name inside: cp must fail
+  mkdir -p "$_ss_file.tmp/set_shebang.sh"
+  if sh "acme.sh/$PROJECT_ENTRY" _setShebang "$_ss_file" "#!/bin/bash" >/dev/null 2>&1; then
+    __fail "_setShebang should fail when the copy fails"
+    return 1
+  fi
+  _assertequals "#!/bin/sh exit 3" "$(cat "$_ss_file" | tr '\n' ' ' | sed 's/ $//')" || return
+}
+
+
 #Fails the case when TestingDomain is not set.
 _need_domain() {
   if [ -z "$TestingDomain" ] ; then
