@@ -4625,6 +4625,72 @@ le_test_send_notify_clears_headers() {
 }
 
 
+#Temp dir for the two cases below, with a curl that only prints the wanted reply.
+#hostname is a stub as well, because the opsgenie hook runs "hostname -f".
+_snr_setup() {
+  _snr_dir="$(_kl_tmphome)"
+  [ "$_snr_dir" ] || { __fail "Cannot create a temp dir for --set-notify."; return 1; }
+  mkdir "$_snr_dir/bin" "$_snr_dir/conf"  ||  return
+  printf "%s\n" '#!/bin/sh' 'cat "$SNR_REPLY"' >"$_snr_dir/bin/curl"
+  printf "%s\n" '#!/bin/sh' 'echo letest' >"$_snr_dir/bin/hostname"
+  chmod +x "$_snr_dir/bin/curl" "$_snr_dir/bin/hostname"
+}
+
+#hooks reply
+#Prints the exit status of --set-notify and the saved hook: "mail" is the old one
+_snr_set_notify() {
+  printf "%s" "$2" >"$_snr_dir/reply"
+  printf "%s\n" "NOTIFY_HOOK='mail'" >"$_snr_dir/conf/account.conf"
+  _snr_rc=0
+  PATH="$_snr_dir/bin:$PATH" SNR_REPLY="$_snr_dir/reply" ACME_USE_WGET=0 TMPDIR="$_snr_dir" \
+    CA_HOME="" CA_CONF="" ACCOUNT_CONF_PATH="" ACCOUNT_KEY_PATH="" HTTP_HEADER="" \
+    DEBUG="" LOG_FILE="" SYS_LOG="" NOTIFY_LEVEL="" OPSGENIE_REGION="" \
+    OPSGENIE_PRIORITY_SUCCESS="" OPSGENIE_PRIORITY_ERROR="" OPSGENIE_PRIORITY_SKIP="" \
+    DISCORD_WEBHOOK_URL="https://discord.invalid/api/webhooks/1/token" \
+    GOTIFY_URL="https://gotify.invalid" GOTIFY_TOKEN=token OPSGENIE_API_KEY=key \
+    "$lehome/$PROJECT_ENTRY" --set-notify --notify-hook "$1" --config-home "$_snr_dir/conf" >"$_snr_dir/out" 2>&1  ||  _snr_rc="$?"
+  echo "$_snr_rc $(sed -n "s/^NOTIFY_HOOK='\(.*\)'\$/\1/p" "$_snr_dir/conf/account.conf")"
+}
+
+_snr_discord_ok='{"type":0,"content":"Hello","id":"1320000000000000001","channel_id":"1320000000000000002"}'
+
+#A message that the service rejects must fail --set-notify, and the hook must
+#not be saved (PR 7553). The replies are those of the live services or their docs.
+#The skip guard looks for the line that _sh_set_notify_missing_hook tests, and
+#the guard there for one that is tested here: a lost check is not a skip.
+_sh_set_notify_rejected() {
+  if [ "$(grep -c "_send_err=1" "$lehome/$PROJECT_ENTRY")" -lt 2 ]; then
+    _info "Skipped, --set-notify accepts a rejected message in this branch"
+    return 0
+  fi
+  _snr_setup  ||  return
+  _assertText "0 discord" "$(_snr_set_notify discord "$_snr_discord_ok")"  ||  return
+  _assertText "1 mail" "$(_snr_set_notify discord '{"message": "Unknown Webhook", "code": 10015}')"  ||  return
+  _assertText "0 gotify" "$(_snr_set_notify gotify '{"id":25,"appid":5,"message":"Hello","title":"Hello","priority":0,"date":"2026-12-29T02:00:00Z"}')"  ||  return
+  _assertText "1 mail" "$(_snr_set_notify gotify '{"error":"Unauthorized","errorCode":401,"errorDescription":"you need to provide a valid access token"}')"  ||  return
+  _assertText "0 opsgenie" "$(_snr_set_notify opsgenie '{"result":"Request will be processed","took":0.302,"requestId":"43a29c5c-3dbf-4fa4-9c26-f4f71023e120"}')"  ||  return
+  _assertText "1 mail" "$(_snr_set_notify opsgenie '{"message":"Could not authenticate","took":0.001,"requestId":"43a29c5c-3dbf-4fa4-9c26-f4f71023e120"}')"  ||  return
+  #an empty reply is no accepted message either
+  for _snr_h in discord gotify opsgenie; do
+    _assertText "1 mail" "$(_snr_set_notify "$_snr_h" "")"  ||  return
+  done
+}
+
+#The same for a hook name without a file, alone and next to a good one (PR 7553)
+_sh_set_notify_missing_hook() {
+  if ! grep "_contains" "$lehome/notify/discord.sh" >/dev/null 2>&1; then
+    _info "Skipped, --set-notify accepts a missing hook in this branch"
+    return 0
+  fi
+  _snr_setup  ||  return
+  _assertText "1 mail" "$(_snr_set_notify nosuchhook "$_snr_discord_ok")"  ||  return
+  _assertText "1 mail" "$(_snr_set_notify discord,nosuchhook "$_snr_discord_ok")"  ||  return
+  _assertText "1 mail" "$(_snr_set_notify nosuchhook,discord "$_snr_discord_ok")"  ||  return
+  #the good one was still tried
+  _assertText "1" "$(grep -c "discord send success" "$_snr_dir/out")"  ||  return
+}
+
+
 #the ACCOUNT_EMAIL that --install -m leaves in account.conf is sourced by
 #_initpath after the command line was parsed, so it used to shadow -m: a
 #"--update-account -m new" sent the old address and still reported success.
