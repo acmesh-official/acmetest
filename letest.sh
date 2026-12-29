@@ -6455,9 +6455,9 @@ _sh_ari_replaces_rejected() {
   _assertText "no" "$(_ari_rejected_verdict "" "$_arr_401")"  ||  return
 }
 
-#home domain due|later: an issued cert of https://ca.invalid/directory, due a
-#day ago or in 30 days, with a placeholder cert file. Its pre-hook leaves
-#prehook.<domain> in $_rdo_log.
+#home domain due|later [ca]: an issued cert of https://<ca>/directory (ca.invalid
+#by default), due a day ago or in 30 days, with a placeholder cert file. Its
+#pre-hook leaves prehook.<domain> in $_rdo_log.
 _rdo_cert() {
   _rdo_t="$(date -u "+%s")"
   if [ "$3" = "due" ]; then
@@ -6466,14 +6466,15 @@ _rdo_cert() {
     _rdo_t="$(_math "$_rdo_t" + 2592000)"
   fi
   mkdir -p "$1/$2" "$1/webroot"
-  printf "Le_Domain='%s'\nLe_Alt='no'\nLe_Webroot='%s'\nLe_API='https://ca.invalid/directory'\nLe_NextRenewTime='%s'\nLe_PreHook='touch %s'\n" \
-    "$2" "$1/webroot" "$_rdo_t" "$_rdo_log/prehook.$2" >"$1/$2/$2.conf"
+  printf "Le_Domain='%s'\nLe_Alt='no'\nLe_Webroot='%s'\nLe_API='https://%s/directory'\nLe_NextRenewTime='%s'\nLe_PreHook='touch %s'\n" \
+    "$2" "$1/webroot" "${4:-ca.invalid}" "$_rdo_t" "$_rdo_log/prehook.$2" >"$1/$2/$2.conf"
   echo "placeholder" >"$1/$2/$2.cer"
 }
 
-#home [down]: runs renewAll against a CA stubbed in _get and _post. Each request
-#is a line in $_rdo_log/requests. With "down" the CA stops answering after the
-#first ARI request, and each request is logged as down:<cert>:<what>.
+#home [down]: runs renewAll against two CAs, ca.invalid and ca2.invalid, stubbed
+#in _get and _post. Each request is a line in $_rdo_log/requests, with the CA
+#it went to. With "down" the CAs stop answering after the first ARI request,
+#and each request is logged as down:<cert>:<what>.
 _rdo_renewall() {
   (
     _rdo_h="$1"
@@ -6497,9 +6498,11 @@ _rdo_renewall() {
     }
     #runs in $(...) and in the subshell of each cert: the CA state is a file
     _get() {
+      _rdo_ca="${1#https://}"
+      _rdo_ca="${_rdo_ca%%/*}"
       case "$1" in
-      https://ca.invalid/directory) _rdo_what=directory ;;
-      https://ca.invalid/ari/*) _rdo_what=ari ;;
+      https://ca.invalid/directory | https://ca2.invalid/directory) _rdo_what=directory ;;
+      https://ca.invalid/ari/* | https://ca2.invalid/ari/*) _rdo_what=ari ;;
       *) _rdo_what="get $1" ;;
       esac
       if [ -f "$_rdo_log/down" ]; then
@@ -6508,11 +6511,11 @@ _rdo_renewall() {
       fi
       case "$_rdo_what" in
       directory)
-        echo "directory" >>"$_rdo_log/requests"
-        echo '{"newNonce":"https://ca.invalid/nonce","newAccount":"https://ca.invalid/account","newOrder":"https://ca.invalid/order","revokeCert":"https://ca.invalid/revoke","keyChange":"https://ca.invalid/key","renewalInfo":"https://ca.invalid/ari"}'
+        echo "directory:$_rdo_ca" >>"$_rdo_log/requests"
+        echo '{"newNonce":"https://@/nonce","newAccount":"https://@/account","newOrder":"https://@/order","revokeCert":"https://@/revoke","keyChange":"https://@/key","renewalInfo":"https://@/ari"}' | sed "s/@/$_rdo_ca/g"
         ;;
       ari)
-        echo "ari:${1##*/}" >>"$_rdo_log/requests"
+        echo "ari:$_rdo_ca:${1##*/}" >>"$_rdo_log/requests"
         if [ "$_rdo_down" ]; then
           : >"$_rdo_log/down"
         fi
@@ -6539,9 +6542,9 @@ _rdo_renewall() {
 }
 
 #acme.sh#7539: --renew-all and --cron read the directory of a CA once for the
-#certs that are not due, the ARI check of the next cert takes it from the file
-#renewAll keeps. A due cert reads the directory from the CA: when the CA is
-#down, issue() stops in _initAPI before the pre-hook. With the cached
+#certs that are not due, the ARI check of the next cert of that CA takes it from
+#the file renewAll keeps. A due cert reads the directory from the CA: when the
+#CA is down, issue() stops in _initAPI before the pre-hook. With the cached
 #directory it ran the pre-hook, then retried the nonce for 6 minutes.
 le_test_renewall_directory_once() {
   lehome="$DEFAULT_HOME"
@@ -6556,11 +6559,14 @@ le_test_renewall_directory_once() {
     return 1
   fi
 
-  #two certs that are not due: one directory request, an ARI request each
+  #three certs that are not due, a and c from one CA, b from another: each CA
+  #gets one directory request, and each cert an ARI request at its own CA
   _rdo_cert "$_rdo_home" a.example.com later
-  _rdo_cert "$_rdo_home" b.example.com later
+  _rdo_cert "$_rdo_home" b.example.com later ca2.invalid
+  _rdo_cert "$_rdo_home" c.example.com later
   _rdo_renewall "$_rdo_home"
-  _assertText "directory ari:a.example.com ari:b.example.com " "$(tr '\n' ' ' <"$_rdo_log/requests")"  ||  return
+  _assertText "$(printf '%s\n' directory:ca.invalid ari:ca.invalid:a.example.com directory:ca2.invalid ari:ca2.invalid:b.example.com ari:ca.invalid:c.example.com)" \
+    "$(cat "$_rdo_log/requests")"  ||  return
 
   #the CA goes down after the cert that is not due: no pre-hook runs. The ARI
   #check of a due cert still takes the directory from the file, then issue()
@@ -6570,10 +6576,11 @@ le_test_renewall_directory_once() {
   _rdo_cert "$_rdo_home" b.example.com due
   _rdo_cert "$_rdo_home" c.example.com due
   _rdo_renewall "$_rdo_home" down
-  _assertText "directory ari:a.example.com " "$(grep -v '^down:' "$_rdo_log/requests" | tr '\n' ' ')"  ||  return
-  _assertText "" "$(cd "$_rdo_log" && ls prehook.* 2>/dev/null | tr '\n' ' ')"  ||  return
-  _assertText "down:b.example.com:ari down:b.example.com:directory down:c.example.com:ari down:c.example.com:directory " \
-    "$(grep '^down:' "$_rdo_log/requests" | sort -u | tr '\n' ' ')"  ||  return
+  _assertText "$(printf '%s\n' directory:ca.invalid ari:ca.invalid:a.example.com)" "$(grep -v '^down:' "$_rdo_log/requests")"  ||  return
+  _assertnotexists "$_rdo_log/prehook.b.example.com"  ||  return
+  _assertnotexists "$_rdo_log/prehook.c.example.com"  ||  return
+  _assertText "$(printf '%s\n' down:b.example.com:ari down:b.example.com:directory down:c.example.com:ari down:c.example.com:directory)" \
+    "$(grep '^down:' "$_rdo_log/requests" | sort -u)"  ||  return
 }
 
 #issue 7519: the availability check of a DoH server fetched the root URL of
