@@ -1075,7 +1075,8 @@ le_test_set_shebang() {
   _assertcmd "sh acme.sh/$PROJECT_ENTRY _setShebang '$_ss_file' '#!/bin/sh'" || return
   _assertequals "$_ss_want" "$(cat "$_ss_file")" || return
 
-  if ! grep 'tmp" || return 1' "acme.sh/$PROJECT_ENTRY" >/dev/null 2>&1; then
+  #this text came with the fix, and it is not the line under test
+  if ! grep "! -x /usr/bin/env" "acme.sh/$PROJECT_ENTRY" >/dev/null 2>&1; then
     _info "Skipped the failed copy, not checked in this branch"
     return 0
   fi
@@ -4085,6 +4086,11 @@ _ge_get() {
 le_test_get_exit_code() {
   lehome="$DEFAULT_HOME"
 
+  if ! grep "as the server returned an error response" "$lehome/$PROJECT_ENTRY" >/dev/null; then
+    _info "Skipped, _get does not return the exit status of wget in this branch"
+    return 0
+  fi
+
   _ge_header="$(pwd)/get_exit_code.header"
   _ge_busybox="$(pwd)/get_exit_code.busybox.sh"
   cat >"$_ge_busybox" <<'GEEOF'
@@ -4619,6 +4625,92 @@ le_test_send_notify_clears_headers() {
 }
 
 
+#Temp dir for the two cases below, with a curl that only prints the wanted reply.
+#hostname is a stub as well, because the opsgenie hook runs "hostname -f".
+_snr_setup() {
+  _snr_dir="$(_kl_tmphome)"
+  [ "$_snr_dir" ] || { __fail "Cannot create a temp dir for --set-notify."; return 1; }
+  mkdir "$_snr_dir/bin" "$_snr_dir/conf"  ||  return
+  printf "%s\n" '#!/bin/sh' 'cat "$SNR_REPLY"' >"$_snr_dir/bin/curl"
+  printf "%s\n" '#!/bin/sh' 'echo letest' >"$_snr_dir/bin/hostname"
+  chmod +x "$_snr_dir/bin/curl" "$_snr_dir/bin/hostname"
+}
+
+#hooks reply
+#Prints the exit status of --set-notify and the saved hook: "mail" is the old one
+_snr_set_notify() {
+  printf "%s" "$2" >"$_snr_dir/reply"
+  printf "%s\n" "NOTIFY_HOOK='mail'" >"$_snr_dir/conf/account.conf"
+  _snr_rc=0
+  PATH="$_snr_dir/bin:$PATH" SNR_REPLY="$_snr_dir/reply" ACME_USE_WGET=0 TMPDIR="$_snr_dir" \
+    CA_HOME="" CA_CONF="" ACCOUNT_CONF_PATH="" ACCOUNT_KEY_PATH="" HTTP_HEADER="" \
+    DEBUG="" LOG_FILE="" SYS_LOG="" NOTIFY_LEVEL="" OPSGENIE_REGION="" \
+    OPSGENIE_PRIORITY_SUCCESS="" OPSGENIE_PRIORITY_ERROR="" OPSGENIE_PRIORITY_SKIP="" \
+    DISCORD_WEBHOOK_URL="https://discord.invalid/api/webhooks/1/token" \
+    GOTIFY_URL="https://gotify.invalid" GOTIFY_TOKEN=token OPSGENIE_API_KEY=key \
+    "$lehome/$PROJECT_ENTRY" --set-notify --notify-hook "$1" --config-home "$_snr_dir/conf" >"$_snr_dir/out" 2>&1  ||  _snr_rc="$?"
+  echo "$_snr_rc $(sed -n "s/^NOTIFY_HOOK='\(.*\)'\$/\1/p" "$_snr_dir/conf/account.conf")"
+}
+
+_snr_discord_ok='{"type":0,"content":"Hello","id":"1320000000000000001","channel_id":"1320000000000000002"}'
+
+#A message that the service rejects must fail --set-notify, and the hook must
+#not be saved (PR 7553). The replies are those of the live services or their docs.
+#The skip guard looks for the line that _sh_set_notify_missing_hook tests, and
+#the guard there for one that is tested here: a lost check is not a skip.
+_sh_set_notify_rejected() {
+  if [ "$(grep -c "_send_err=1" "$lehome/$PROJECT_ENTRY")" -lt 2 ]; then
+    _info "Skipped, --set-notify accepts a rejected message in this branch"
+    return 0
+  fi
+  _snr_setup  ||  return
+  _assertText "0 discord" "$(_snr_set_notify discord "$_snr_discord_ok")"  ||  return
+  _assertText "1 mail" "$(_snr_set_notify discord '{"message": "Unknown Webhook", "code": 10015}')"  ||  return
+  _assertText "0 gotify" "$(_snr_set_notify gotify '{"id":25,"appid":5,"message":"Hello","title":"Hello","priority":0,"date":"2026-12-29T02:00:00Z"}')"  ||  return
+  _assertText "1 mail" "$(_snr_set_notify gotify '{"error":"Unauthorized","errorCode":401,"errorDescription":"you need to provide a valid access token"}')"  ||  return
+  _assertText "0 opsgenie" "$(_snr_set_notify opsgenie '{"result":"Request will be processed","took":0.302,"requestId":"43a29c5c-3dbf-4fa4-9c26-f4f71023e120"}')"  ||  return
+  _assertText "1 mail" "$(_snr_set_notify opsgenie '{"message":"Could not authenticate","took":0.001,"requestId":"43a29c5c-3dbf-4fa4-9c26-f4f71023e120"}')"  ||  return
+  #an empty reply is no accepted message either
+  for _snr_h in discord gotify opsgenie; do
+    _assertText "1 mail" "$(_snr_set_notify "$_snr_h" "")"  ||  return
+  done
+}
+
+#The same for a hook name without a file, alone and next to a good one (PR 7553)
+_sh_set_notify_missing_hook() {
+  if ! grep "_contains" "$lehome/notify/discord.sh" >/dev/null 2>&1; then
+    _info "Skipped, --set-notify accepts a missing hook in this branch"
+    return 0
+  fi
+  _snr_setup  ||  return
+  _assertText "1 mail" "$(_snr_set_notify nosuchhook "$_snr_discord_ok")"  ||  return
+  _assertText "1 mail" "$(_snr_set_notify discord,nosuchhook "$_snr_discord_ok")"  ||  return
+  _assertText "1 mail" "$(_snr_set_notify nosuchhook,discord "$_snr_discord_ok")"  ||  return
+  #the good one was still tried
+  _assertText "1" "$(grep -c "discord send success" "$_snr_dir/out")"  ||  return
+}
+
+#OpsGenie merges alerts with the same alias, so the alias must name the message.
+#The base64 of BusyBox has no --wrap: the hook must not need a base64 program.
+#The skip guard looks for a line of PR 7553, which came shortly before.
+_sh_opsgenie_alias() {
+  if ! grep '_contains "[$]response" .*result' "$lehome/notify/opsgenie.sh" >/dev/null 2>&1; then
+    _info "Skipped, the opsgenie hook of this branch needs GNU base64"
+    return 0
+  fi
+  _snr_setup  ||  return
+  #keeps the arguments of the last request
+  printf "%s\n" '#!/bin/sh' 'printf "%s\n" "$@" >"$SNR_REPLY.args"' 'cat "$SNR_REPLY"' >"$_snr_dir/bin/curl"
+  printf "%s\n" '#!/bin/sh' 'exit 1' >"$_snr_dir/bin/base64"
+  chmod +x "$_snr_dir/bin/base64"
+  export NOTIFY_SOURCE=letest
+  _assertText "0 opsgenie" "$(_snr_set_notify opsgenie '{"result":"Request will be processed"}')"  ||  return
+  _oga_alias="$(sed -n 's/^ *"alias": "\(.*\)",$/\1/p' "$_snr_dir/reply.args")"
+  #the date at the end becomes a fixed word
+  _assertText "acme.sh-letest-Hello,_this_is_a_notification_from_acme.sh_by_letest-date" "$(echo "$_oga_alias" | "$lehome/$PROJECT_ENTRY" _dbase64 | sed 's/-20[0-9][0-9][0-9][0-9][0-9][0-9]$/-date/')"  ||  return
+}
+
+
 #the ACCOUNT_EMAIL that --install -m leaves in account.conf is sourced by
 #_initpath after the command line was parsed, so it used to shadow -m: a
 #"--update-account -m new" sent the old address and still reported success.
@@ -5132,34 +5224,29 @@ _sh_chain_wildcard_path() {
   "$lehome/$PROJECT_ENTRY" _match_issuer "$_cwp_chain" "test-other" >/dev/null
   _assertText "1" "$?"  ||  return
 
-  #the key of a wildcard domain signs a revocation: one key file, no others
+  #the key of a wildcard domain signs a revocation: one key file, no others.
+  #acme.sh runs as a program of its own and openssl is a script, because ksh93
+  #(Solaris, illumos) does not take a function that a subshell replaces
   _cwp_key="$_cwp_dir/*.example.com_ecc/*.example.com.key"
-  #hash [fail]: prints the arguments of the sign command, then "signed" or
-  #the error message
+  _cwp_ossl="sh ./openssl.sh"
+  printf "%s\n" 'if [ "$1" = "dgst" ]; then' \
+    '  echo "$*" >dgst.args' \
+    '  [ -z "$_CWP_FAIL" ] || exit 1' \
+    'fi' \
+    'exec openssl "$@"' >"$_cwp_dir/openssl.sh"  ||  return
+  #[fail]: prints the arguments of the sign command, then "signed" or the
+  #error message. _calcjwk sets __ECC_KEY_LEN in a real run
   _cwp_sign() {
+    printf "" >"$_cwp_dir/dgst.args"
+    _cwp_rc=0
     (
-      _cwp_hash="$1"
-      _cwp_fail="$2"
-      set -- :
-      . "$lehome/$PROJECT_ENTRY" >/dev/null 2>&1
-      ACME_OPENSSL_BIN=_cwp_openssl
-      _cwp_openssl() {
-        if [ "$1" = "dgst" ]; then
-          echo "$*" >"$_cwp_dir/dgst.args"
-          [ -z "$_cwp_fail" ] || return 1
-        fi
-        openssl "$@"
-      }
-      _err() { echo "$*" >>"$_cwp_dir/sign.err"; }
-      : >"$_cwp_dir/sign.err"
-      #as _send_signed_request does: _calcjwk sets the hash of an EC key
-      _calcjwk "$_cwp_key" >/dev/null 2>&1
-      _cwp_rc=0
-      _cwp_sig="$(echo data | _sign "$_cwp_key" "$_cwp_hash" 2>/dev/null)" || _cwp_rc="$?"
-      cat "$_cwp_dir/dgst.args"
-      [ -z "$_cwp_sig" ] || echo "signed $_cwp_rc"
-      [ -z "$_cwp_fail" ] || echo "failed $_cwp_rc: $(_head_n 1 <"$_cwp_dir/sign.err")"
-    )
+      cd "$_cwp_dir"  ||  exit
+      echo data | _CWP_FAIL="$1" __ECC_KEY_LEN=384 ACME_OPENSSL_BIN="$_cwp_ossl" LOG_FILE="" SYS_LOG="" NO_TIMESTAMP=1 ACME_FORCE_COLOR="" ACME_NO_COLOR=1 \
+        "$lehome/$PROJECT_ENTRY" _sign "$_cwp_key" sha256 >sign.out 2>sign.err
+    )  ||  _cwp_rc="$?"
+    cat "$_cwp_dir/dgst.args"
+    [ -z "$(cat "$_cwp_dir/sign.out")" ] || echo "signed $_cwp_rc"
+    [ -z "$1" ] || echo "failed $_cwp_rc: $(sed -n '/^Sign failed/p' "$_cwp_dir/sign.err")"
   }
   for _cwp_n in RSA EC; do
     if [ "$_cwp_n" = "RSA" ]; then
@@ -5171,11 +5258,11 @@ _sh_chain_wildcard_path() {
     fi
     cat "$_cwp_key" >"$_cwp_dir/www.example.com_ecc/www.example.com.key"  ||  return
     _assertText "$_cwp_args
-signed 0" "$(_cwp_sign sha256)"  ||  return
+signed 0" "$(_cwp_sign)"  ||  return
   done
   #an EC key that cannot sign: the error names the command and the key
   _assertText "$_cwp_args
-failed 1: Sign failed: _cwp_openssl dgst -sign $_cwp_key" "$(_cwp_sign sha256 fail)"  ||  return
+failed 1: Sign failed: $_cwp_ossl dgst -sign $_cwp_key" "$(_cwp_sign fail)"  ||  return
 
   #nor is it split at a space, e.g. of --cert-home
   mkdir "$_cwp_dir/cert home" "$_cwp_dir/conf"  ||  return

@@ -54,6 +54,9 @@ jobs:
         envs: 'TestingDomain TEST_PREFERRED_CHAIN TEST_ACME_Server CASE'
         debug-on-error: ${{ vars.DEBUG_ON_ERROR }}
         cache-after-prepare: true
+        dns-server: |
+          8.8.8.8
+          1.1.1.1
         nat: |
           "8080": "80"
         # Full upgrade: dports moved openssl 3.0 -> 3.5 (libssl.so.12 -> .17), and
