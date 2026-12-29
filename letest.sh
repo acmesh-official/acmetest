@@ -4690,6 +4690,26 @@ _sh_set_notify_missing_hook() {
   _assertText "1" "$(grep -c "discord send success" "$_snr_dir/out")"  ||  return
 }
 
+#OpsGenie merges alerts with the same alias, so the alias must name the message.
+#The base64 of BusyBox has no --wrap: the hook must not need a base64 program.
+#The skip guard looks for a line of PR 7553, which came shortly before.
+_sh_opsgenie_alias() {
+  if ! grep '_contains "[$]response" .*result' "$lehome/notify/opsgenie.sh" >/dev/null 2>&1; then
+    _info "Skipped, the opsgenie hook of this branch needs GNU base64"
+    return 0
+  fi
+  _snr_setup  ||  return
+  #keeps the arguments of the last request
+  printf "%s\n" '#!/bin/sh' 'printf "%s\n" "$@" >"$SNR_REPLY.args"' 'cat "$SNR_REPLY"' >"$_snr_dir/bin/curl"
+  printf "%s\n" '#!/bin/sh' 'exit 1' >"$_snr_dir/bin/base64"
+  chmod +x "$_snr_dir/bin/base64"
+  export NOTIFY_SOURCE=letest
+  _assertText "0 opsgenie" "$(_snr_set_notify opsgenie '{"result":"Request will be processed"}')"  ||  return
+  _oga_alias="$(sed -n 's/^ *"alias": "\(.*\)",$/\1/p' "$_snr_dir/reply.args")"
+  #the date at the end becomes a fixed word
+  _assertText "acme.sh-letest-Hello,_this_is_a_notification_from_acme.sh_by_letest-date" "$(echo "$_oga_alias" | "$lehome/$PROJECT_ENTRY" _dbase64 | sed 's/-20[0-9][0-9][0-9][0-9][0-9][0-9]$/-date/')"  ||  return
+}
+
 
 #the ACCOUNT_EMAIL that --install -m leaves in account.conf is sourced by
 #_initpath after the command line was parsed, so it used to shadow -m: a
